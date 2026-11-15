@@ -8,7 +8,8 @@ The README shows a 3 × 3 gallery. Its nine slots are the files in this folder, 
 | `04.png` | `05.png` | `06.png` |
 | `07.png` | `08.png` | `09.png` |
 
-They are **placeholders** ("Your screenshot goes here") until you replace them.
+Slots `01` – `07` hold screenshots of v0.6.2 (General, Clock, Animations, Clock with the analog square, Display, Media, GIF Studio, in
+that order; the README captions them). `08` and `09` are still **placeholders** ("Your screenshot goes here") until you replace them.
 
 ## Filling a slot
 
@@ -24,8 +25,8 @@ Tips:
 - Re-running `python3 tools/make_branding.py` never overwrites a slot that already holds your picture; it only refreshes empty
   slots and the untouched placeholders.
 
-A possible order (only a suggestion): 01 General · 02 Clock gallery · 03 Animations · 04 GIF Studio · 05 Display · 06 Media ·
-07 the base station's OLED itself (a photo) · 08 tray menu · 09 About.
+Ideas for the two free slots: a photo of the base station's OLED itself, the tray menu, or the About page. A new picture also needs
+its caption in the README table changed (the `<sub>` line under the image) when it replaces one of `01` – `07`.
 
 ## Earlier screenshots
 
@@ -41,4 +42,6 @@ save them under the slot names above):
 | 5 | https://github.com/user-attachments/assets/00c89698-fb6e-40c8-aa4c-09924e6991c4 |
 | 6 | https://github.com/user-attachments/assets/3a29fcb3-6db1-45e6-bc81-ceef59a82684 |
 
-The main picture at the top of the README is `docs/images/gxoled-advanced-main.png` (replace it the same way).
+The main picture at the top of the README is the recording `docs/images/gxoled-advanced-main.gif` (900 px wide, about 4.7 MB; keep
+it small, every visitor loads it). `docs/images/gxoled-advanced-main.png` is the classic-layout reference screenshot that the developer
+notes in the README refer to.

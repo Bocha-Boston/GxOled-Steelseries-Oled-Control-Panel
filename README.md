@@ -25,8 +25,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/gxoled-advanced-main.png" alt="The GxOled Advanced settings window with the Live OLED panel" width="900"><br>
-  <sub>The settings window (classic layout, a screenshot from an earlier version). The modern interface has been the default since v0.5.3.</sub>
+  <img src="docs/images/gxoled-advanced-main.gif" alt="A tour of the GxOled Advanced v0.6.2 settings window: the pages, the clock styles and GIF Studio, with the Live OLED panel following every change" width="900"><br>
+  <sub>The modern settings window of v0.6.2 (recording): the Live OLED panel on the right shows what the base station displays.</sub>
 </p>
 
 ## New in this release
@@ -58,24 +58,24 @@ Compiled and unit-tested in CI; **not verified on a physical base station**. Wha
 
 <!--
   3 x 3 gallery. Every picture is docs/images/gallery/NN.png (01 ... 09, left to right, top to bottom).
-  They are placeholders until replaced: save your own PNG under the same name, no edit of this file is needed.
+  01 ... 07 hold screenshots of v0.6.2; 08 and 09 are still placeholders until replaced: save your own PNG under the same name, no edit of this file is needed.
   Instructions: docs/images/gallery/README.md
 -->
 <table>
   <tr>
-    <td align="center"><a href="docs/images/gallery/01.png"><img src="docs/images/gallery/01.png" alt="GxOled gallery picture 1" width="270"></a></td>
-    <td align="center"><a href="docs/images/gallery/02.png"><img src="docs/images/gallery/02.png" alt="GxOled gallery picture 2" width="270"></a></td>
-    <td align="center"><a href="docs/images/gallery/03.png"><img src="docs/images/gallery/03.png" alt="GxOled gallery picture 3" width="270"></a></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/01.png"><img src="docs/images/gallery/01.png" alt="The General page: opening mode, language, appearance and Start with Windows" width="270"></a><br><sub>General</sub></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/02.png"><img src="docs/images/gallery/02.png" alt="The Clock page with the Casio Digital Dial on the live OLED panel" width="270"></a><br><sub>Clock</sub></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/03.png"><img src="docs/images/gallery/03.png" alt="The Animations page: 128×64 profiles and profile management" width="270"></a><br><sub>Animations</sub></td>
   </tr>
   <tr>
-    <td align="center"><a href="docs/images/gallery/04.png"><img src="docs/images/gallery/04.png" alt="GxOled gallery picture 4" width="270"></a></td>
-    <td align="center"><a href="docs/images/gallery/05.png"><img src="docs/images/gallery/05.png" alt="GxOled gallery picture 5" width="270"></a></td>
-    <td align="center"><a href="docs/images/gallery/06.png"><img src="docs/images/gallery/06.png" alt="GxOled gallery picture 6" width="270"></a></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/04.png"><img src="docs/images/gallery/04.png" alt="The Clock page with the Analog Square clock on the live OLED panel" width="270"></a><br><sub>Clock (analog)</sub></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/05.png"><img src="docs/images/gallery/05.png" alt="The Display page: screensaver, burn-in protection, brightness and volume screen time" width="270"></a><br><sub>Display</sub></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/06.png"><img src="docs/images/gallery/06.png" alt="The Media page: show the title and artist while music plays" width="270"></a><br><sub>Media</sub></td>
   </tr>
   <tr>
-    <td align="center"><a href="docs/images/gallery/07.png"><img src="docs/images/gallery/07.png" alt="GxOled gallery picture 7" width="270"></a></td>
-    <td align="center"><a href="docs/images/gallery/08.png"><img src="docs/images/gallery/08.png" alt="GxOled gallery picture 8" width="270"></a></td>
-    <td align="center"><a href="docs/images/gallery/09.png"><img src="docs/images/gallery/09.png" alt="GxOled gallery picture 9" width="270"></a></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/07.png"><img src="docs/images/gallery/07.png" alt="GIF Studio: library, preview, picture and tone settings" width="270"></a><br><sub>GIF Studio</sub></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/08.png"><img src="docs/images/gallery/08.png" alt="GxOled gallery picture 8" width="270"></a></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/09.png"><img src="docs/images/gallery/09.png" alt="GxOled gallery picture 9" width="270"></a></td>
   </tr>
 </table>
 
