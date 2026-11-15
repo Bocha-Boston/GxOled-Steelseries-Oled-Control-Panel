@@ -70,12 +70,9 @@ Compiled and unit-tested in CI; **not verified on a physical base station**. Wha
   <tr>
     <td align="center" valign="top"><a href="docs/images/gallery/04.png"><img src="docs/images/gallery/04.png" alt="The Clock page with the Analog Square clock on the live OLED panel" width="270"></a><br><sub>Clock (analog)</sub></td>
     <td align="center" valign="top"><a href="docs/images/gallery/05.png"><img src="docs/images/gallery/05.png" alt="The Display page: screensaver, burn-in protection, brightness and volume screen time" width="270"></a><br><sub>Display</sub></td>
-    <td align="center" valign="top"><a href="docs/images/gallery/06.png"><img src="docs/images/gallery/06.png" alt="The Media page: show the title and artist while music plays" width="270"></a><br><sub>Media</sub></td>
+    <td align="center" valign="top"><a href="docs/images/gallery/07.png"><img src="docs/images/gallery/07.png" alt="GIF Studio: library, preview, picture and tone settings" width="270"></a><br><sub>GIF Studio</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><a href="docs/images/gallery/07.png"><img src="docs/images/gallery/07.png" alt="GIF Studio: library, preview, picture and tone settings" width="270"></a><br><sub>GIF Studio</sub></td>
-    <td align="center" valign="top"><a href="docs/images/gallery/08.png"><img src="docs/images/gallery/08.png" alt="GxOled gallery picture 8" width="270"></a></td>
-    <td align="center" valign="top"><a href="docs/images/gallery/09.png"><img src="docs/images/gallery/09.png" alt="GxOled gallery picture 9" width="270"></a></td>
   </tr>
 </table>
 
