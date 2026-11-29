@@ -351,7 +351,17 @@ pub(super) fn valid_profile_text(text:&str)->Result<GoAnimation,String> {
     if widgets.iter().any(|w|w["type"].as_str().is_none()) {
         return Err("Every widget needs a type".into());
     }
+    // A font is a name (internal or a Windows font), never a path: a UNC path would make Windows contact another
+    // computer. The Go helper refuses the same.
+    if let Some(font)=widgets.iter().filter_map(|w|w["text"]["font"].as_str()).find(|f|!plain_font_name(f)) {
+        return Err(format!("Font '{font}' must be a font name, not a path"));
+    }
     Ok(kind)
+}
+/// Letters, digits, space, '-', '_' and '.', at most 64 characters, no "..": the font names the Go helper accepts.
+pub(super) fn plain_font_name(name:&str)->bool {
+    !name.is_empty() && name.len()<=64 && !name.contains("..")
+        && name.chars().all(|c|c.is_ascii_alphanumeric() || " -_.".contains(c))
 }
 pub(super) fn profile_entries()->Vec<ProfileEntry>{
     let mut entries=vec![
@@ -1333,6 +1343,11 @@ pub fn hide() {
         unsafe { ShowWindow(hwnd as Handle, SW_HIDE); }
     }
 }
+/// Forget what was last pushed into the controls, so the next `sync` sets every control again (a checkbox that
+/// flipped on its own when clicked must show the real state after a change failed).
+pub fn invalidate_sync(){
+    if let Some(state)=STATE.get() { if let Ok(mut s)=state.lock() { s.last_sync=None; } }
+}
 pub fn sync(config:&Config){
     let mode_id=match config.ui_mode{ConfigUiMode::Tray=>300,ConfigUiMode::Window=>301,ConfigUiMode::Hybrid=>302};
     let style_id=match config.clock_style{ConfigClockStyle::DigitalOriginal=>310,ConfigClockStyle::DigitalBold=>311,
@@ -1622,4 +1637,31 @@ fn decode_qr_png(contents:&[u8])->Result<(u32,u32,Vec<u32>),String>{
 /// Legacy per-user donation-qr.png overrides are intentionally ignored.
 pub(super) fn load_embedded_qr()->Option<(u32,u32,Vec<u32>)>{
     decode_qr_png(include_bytes!("../assets/donation-usdt-tron.png")).ok()
+}
+
+#[cfg(test)]
+mod profile_validation_tests {
+    use super::{profile_default, valid_profile_text};
+    use crate::GoAnimation;
+
+    #[test]
+    fn every_built_in_profile_is_valid_for_its_animation() {
+        for a in [GoAnimation::Matrix, GoAnimation::Hyperspace, GoAnimation::StarWars, GoAnimation::GameOfLife, GoAnimation::HackerCode] {
+            assert_eq!(valid_profile_text(profile_default(a)), Ok(a));
+        }
+    }
+
+    #[test]
+    fn layered_profiles_are_accepted_and_capture_types_paths_and_too_many_widgets_are_not() {
+        let w = |ty: &str, extra: &str| format!(r#"{{"type":"{ty}","position":{{"x":0,"y":0,"w":128,"h":64}}{extra}}}"#);
+        let p = |widgets: Vec<String>| format!(r#"{{"refresh_rate_ms":33,"display":{{"width":128,"height":64}},"widgets":[{}]}}"#, widgets.join(","));
+        assert_eq!(valid_profile_text(&p(vec![w("game_of_life", ""), w("hacker_code", r#","text":{"font":"3x5"}"#)])), Ok(GoAnimation::GameOfLife));
+        assert!(valid_profile_text(&p(vec![w("matrix", ""), w("screen_mirror", "")])).is_err());
+        assert!(valid_profile_text(&p(vec![w("audio_visualizer", "")])).is_err());
+        assert!(valid_profile_text(&p((0..9).map(|_| w("matrix", "")).collect())).is_err());
+        let unc = w("hacker_code", r#","text":{"font":"\\\\host\\share\\x.ttf"}"#);
+        assert!(valid_profile_text(&p(vec![unc])).unwrap_err().contains("font name"));
+        assert!(valid_profile_text(&p(vec![w("hacker_code", r#","text":{"font":"C:/x.ttf"}"#)])).is_err());
+        assert!(valid_profile_text(&p(vec![w("hacker_code", r#","text":{"font":"consolas"}"#)])).is_ok());
+    }
 }

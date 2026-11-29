@@ -419,6 +419,8 @@ fn change_startup(config: &mut Config, wanted: bool, check: *mut sdl::SDL_TrayEn
         }
     }
     unsafe { sdl::SDL_SetTrayEntryChecked(check, config.startup) };
+    // The classic window's checkbox flips on its own when clicked: set it to the real state in every case.
+    settings_ui::resync(config);
 }
 
 /// Read the startup state again (it can change outside GxOled, in Task Manager). `true` if it changed.
@@ -601,6 +603,10 @@ const GO_MAX_FAILURES: u32 = 3;
 /// A helper that ran at least this long before it stopped did not fail "right away".
 #[cfg(target_os = "windows")]
 const GO_STABLE_AFTER: Duration = Duration::from_secs(10);
+/// A running source that has not sent a frame for this long is treated as stopped (every source sends at least one
+/// frame a second: the slowest profile refresh is 1000 ms, the camera 15 pictures a second).
+#[cfg(target_os = "windows")]
+const SOURCE_SILENCE: Duration = Duration::from_secs(10);
 
 /// Tooltip of the tray icon. While no base station is connected the icon is red; this says why.
 fn set_tray_tooltip(tray: *mut sdl::SDL_Tray, language: ConfigLanguage, connected: bool) {
@@ -1433,6 +1439,12 @@ fn main() {
     let first_launch = Config::is_first_launch();
     let mut config = Config::load();
     welcome_gif(&mut config, first_launch, unix_now());
+    // The webcam is never switched on by itself (at sign-in with "Start with Windows", for example): Webcam Mirror
+    // is not restored from the last session. The screen mirror is.
+    if config.widget == Some(widgets::WidgetKind::WebcamMirror) {
+        config.widget = None;
+        save_config(&config);
+    }
     #[cfg(target_os = "windows")]
     {
         // The Registry (Run value + Task Manager's StartupApproved mark) is the source of truth for the switch.
@@ -1915,6 +1927,9 @@ fn main() {
     let mut go_failures: u32 = 0;
     #[cfg(target_os = "windows")]
     let mut go_started = Instant::now();
+    // When the running source last delivered a frame (watchdog, see SOURCE_SILENCE).
+    #[cfg(target_os = "windows")]
+    let mut go_last_frame = Instant::now();
     // Live OLED mirror of the settings window (see the preview block at the end of the loop).
     #[cfg(target_os = "windows")]
     let mut last_preview_tick = ago(Duration::from_secs(1));
@@ -2038,6 +2053,8 @@ fn main() {
                         config.animation_playing = false;
                         animation_frames = None;
                         unsafe { sdl::SDL_SetTrayEntryChecked(tm_animation_check, false) };
+                        // An older queued GIF click must not undo this newer choice once the device is there.
+                        deferred.retain(|e| !matches!(e, MenuEvent::ToggleAnimation | MenuEvent::ToggleGifFromWindow));
                     }
                     save_config(&config);
                     // The widget starts once the SteelSeries device is there.
@@ -2061,6 +2078,7 @@ fn main() {
                     tm_go_anim_radio.update_checked(Some(kind));
                     config.widget = None;
                     tm_widget_radio.update_checked(None);
+                    deferred.retain(|e| !matches!(e, MenuEvent::ToggleAnimation | MenuEvent::ToggleGifFromWindow));
                     // A Go animation and a GIF never share the screen: the GIF that was going to start is dropped.
                     config.animation_playing = false;
                     animation_frames = None;
@@ -2079,6 +2097,7 @@ fn main() {
                         if anim.is_some() {
                             config.widget = None;
                             tm_widget_radio.update_checked(None);
+                            deferred.retain(|e| !matches!(e, MenuEvent::ToggleAnimation | MenuEvent::ToggleGifFromWindow));
                         }
                     }
                     if anim.is_some() {
@@ -2093,6 +2112,11 @@ fn main() {
         }
         // A decoded GIF is not kept in memory while nothing can show it.
         studio_slot.release_if_idle();
+        // "When did GxOled last run" also while it waits for a base station (welcome GIF after a long break).
+        if config.last_seen.is_none_or(|seen| unix_now() - seen >= 3600) {
+            config.last_seen = Some(unix_now());
+            save_config(&config);
+        }
         #[cfg(target_os = "windows")]
         settings_ui::sync(&config);
         if last_connect.elapsed() >= Duration::from_secs(1) {
@@ -2419,10 +2443,13 @@ fn main() {
                 MenuEvent::SetGoAnimation(anim) => {
                     #[cfg(target_os = "windows")]
                     {
-                        go_runner = None;  // Drop kills Go child; no background worker remains.
-                        go_failures = 0;
-                        if let Some(id) = go_layer.take() {dev.remove_layer(id);}
-                        go_frame = None;
+                        // "Off / Clock" stops an animation, not a widget that happens to run.
+                        if anim.is_some() || go_runner.as_ref().is_some_and(|(s, _)| matches!(s, sources::Source::Animation(..))) {
+                            go_runner = None;  // Drop kills Go child; no background worker remains.
+                            go_failures = 0;
+                            if let Some(id) = go_layer.take() {dev.remove_layer(id);}
+                            go_frame = None;
+                        }
                         config.go_animation = anim;
                         config.go_profile_filename = None;
                         tm_go_anim_radio.update_checked(anim);
@@ -2638,13 +2665,19 @@ fn main() {
                         MenuEvent::ToggleWidget(kind) => (config.widget != Some(kind)).then_some(kind),
                         _ => None,
                     };
-                    // Whatever produced frames stops; the source loop starts the widget (or shows the clock).
-                    go_runner = None;
-                    go_failures = 0;
-                    if let Some(id) = go_layer.take() {
-                        dev.remove_layer(id);
+                    // Whatever produced frames stops; the source loop starts the widget (or shows the clock). "Off"
+                    // while no widget runs leaves a running animation alone.
+                    let widget_running = go_runner
+                        .as_ref()
+                        .is_some_and(|(s, _)| matches!(s, sources::Source::ScreenMirror(_) | sources::Source::Webcam(_)));
+                    if wanted.is_some() || widget_running {
+                        go_runner = None;
+                        go_failures = 0;
+                        if let Some(id) = go_layer.take() {
+                            dev.remove_layer(id);
+                        }
+                        go_frame = None;
                     }
-                    go_frame = None;
                     config.widget = wanted;
                     tm_widget_radio.update_checked(wanted);
                     if wanted.is_some() {
@@ -2757,8 +2790,15 @@ fn main() {
             let mut go_trouble: Option<String> = None;
             if !idle {
                 if let Some((_, feed)) = go_runner.as_mut() {
-                    if !feed.is_alive() {
-                        let reason = feed.diagnostic().unwrap_or_else(|| "the animation helper stopped".to_owned());
+                    // A source that is alive but sends nothing (a hung camera driver, a helper stuck in a loop) would
+                    // leave the OLED blank for ever: after SOURCE_SILENCE without a frame it counts as stopped.
+                    let silent = go_last_frame.elapsed() >= SOURCE_SILENCE;
+                    if !feed.is_alive() || silent {
+                        let reason = if silent && feed.is_alive() {
+                            say(&config, "No picture for 10 seconds.", "10 saniyedir görüntü gelmiyor.").to_owned()
+                        } else {
+                            feed.diagnostic().unwrap_or_else(|| "the animation helper stopped".to_owned())
+                        };
                         eprintln!("Frame source stopped: {reason}");
                         go_runner = None;
                         if let Some(id) = go_layer.take() {
@@ -2779,6 +2819,7 @@ fn main() {
                     Ok(feed) => {
                         go_runner = Some((source, feed));
                         go_started = Instant::now();
+                        go_last_frame = Instant::now();
                     }
                     Err(err) => {
                         // Often a short sharing violation (a virus scanner looking at the freshly written helper).
@@ -2841,6 +2882,9 @@ fn main() {
                 if let Some((_, feed))=&go_runner {
                     let mut newest=None;
                     while let Ok(bitmap)=feed.frames().try_recv(){newest=Some(bitmap);}
+                    if newest.is_some() {
+                        go_last_frame = Instant::now();
+                    }
                     if hidden {
                         if let Some(id) = go_layer.take() {
                             dev.remove_layer(id);
@@ -2972,6 +3016,9 @@ fn main() {
                     go_runner=None;
                     go_layer=None;
                     go_frame=None;
+                    // Decided again from the media state once the user is back.
+                    visualizer_wanted = false;
+                    media_banner_until = None;
                 }
                 dev.clear_layers(); // clear screen when idle
                 notif_layer = None;

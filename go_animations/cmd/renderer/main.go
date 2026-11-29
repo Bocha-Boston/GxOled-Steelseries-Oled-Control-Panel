@@ -179,6 +179,11 @@ func parseProfile(data []byte, b builtin) (*config.Config, []config.WidgetConfig
 			p.X < -maxWidgetSide || p.Y < -maxWidgetSide || p.X > maxWidgetSide || p.Y > maxWidgetSide {
 			return nil, nil, fmt.Errorf("widget %d: position out of range", i+1)
 		}
+		// Only internal font names and plain Windows font names: a path could reach another computer (UNC) or a
+		// device; the font loader refuses them as well.
+		if w.Text != nil && w.Text.Font != "" && !bitmap.IsInternalFont(w.Text.Font) && !bitmap.PlainFontName(w.Text.Font) {
+			return nil, nil, fmt.Errorf("widget %d: font %q must be a font name, not a path", i+1, w.Text.Font)
+		}
 		if !w.IsEnabled() {
 			continue
 		}

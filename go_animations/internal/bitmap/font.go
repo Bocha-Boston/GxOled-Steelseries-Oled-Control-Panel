@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -131,9 +132,11 @@ func loadTTF(path string) (*opentype.Font, error) {
 
 // resolveFontPath resolves font name to file path
 func resolveFontPath(fontName string) string {
-	// Check if it's already a path
-	if _, err := os.Stat(fontName); err == nil {
-		return fontName
+	// GxOled adaptation: only a plain font name is looked up, and only in the Windows font folder. A path in a
+	// profile (`\\host\share\x.ttf`, `C:\...`, `../x`) is never opened: a UNC path would make Windows connect to
+	// another computer (and offer the user's credentials), and a device path could block the helper.
+	if !PlainFontName(fontName) {
+		return ""
 	}
 
 	// Windows fonts directory
@@ -204,4 +207,19 @@ func LoadFontForTextMode(mode, fontName string, fontSize int) (font.Face, error)
 		return nil, nil
 	}
 	return LoadFont(fontName, fontSize)
+}
+
+// PlainFontName reports whether name is a font name GxOled may look up: at most 64 characters of letters, digits,
+// space, '-', '_' and '.', and no "..". (GxOled adaptation; see resolveFontPath.)
+func PlainFontName(name string) bool {
+	if name == "" || len(name) > 64 || strings.Contains(name, "..") {
+		return false
+	}
+	for _, r := range name {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == ' ' || r == '-' || r == '_' || r == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }

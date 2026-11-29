@@ -122,8 +122,17 @@ mod imp {
         Ok((!text.is_empty()).then(|| text.to_owned()))
     }
 
+    /// Task Manager's mark. A key that cannot be read counts as "no mark" (Windows then starts the entry), so a
+    /// locked StartupApproved key cannot freeze the switch.
     fn approved_data(keys: &Keys, name: &str) -> anyhow::Result<Option<Vec<u8>>> {
-        Ok(read(keys.approved, name)?.filter(|(kind, _)| *kind == REG_BINARY).map(|(_, data)| data))
+        let data = match read(keys.approved, name) {
+            Ok(data) => data,
+            Err(error) => {
+                eprintln!("Task Manager's startup mark could not be read: {error}");
+                None
+            }
+        };
+        Ok(data.filter(|(kind, _)| *kind == REG_BINARY).map(|(_, data)| data))
     }
 
     fn delete(path: &str, name: &str) -> anyhow::Result<()> {
@@ -198,7 +207,10 @@ mod imp {
             }
         } else {
             delete(keys.run, NAME)?;
-            delete(keys.approved, NAME)?;
+            // Tidy-up only: without the Run value nothing starts, whatever the mark says.
+            if let Err(error) = delete(keys.approved, NAME) {
+                eprintln!("Could not remove Task Manager's startup mark: {error}");
+            }
             // An entry of the upstream-branded app would start GxOled's predecessor (or be migrated back).
             delete(keys.run, LEGACY_NAME)?;
         }

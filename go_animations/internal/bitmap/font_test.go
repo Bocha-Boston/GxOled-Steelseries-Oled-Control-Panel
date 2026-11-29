@@ -382,3 +382,21 @@ func TestLoadFontForTextMode(t *testing.T) {
 		}
 	})
 }
+
+// TestFontPathsAreNeverOpened: GxOled adaptation. A profile may name a font, never a path (a UNC path would make
+// Windows contact another computer).
+func TestFontPathsAreNeverOpened(t *testing.T) {
+	for _, name := range []string{`\\host\share\x.ttf`, `//host/share/x.ttf`, `C:\Windows\Fonts\arial.ttf`, `../x`, `\\.\pipe\x`, "a\x00b", ""} {
+		if PlainFontName(name) {
+			t.Errorf("PlainFontName(%q) = true", name)
+		}
+		if got := resolveFontPath(name); got != "" {
+			t.Errorf("resolveFontPath(%q) = %q", name, got)
+		}
+	}
+	for _, name := range []string{"arial", "consolas", "Courier New", "my-font_2.ttf"} {
+		if !PlainFontName(name) {
+			t.Errorf("PlainFontName(%q) = false", name)
+		}
+	}
+}

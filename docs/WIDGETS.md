@@ -33,7 +33,8 @@ the camera delivers to RGB32; 15 pictures per second go through the GIF Studio p
 fit / fill / stretch, auto levels (stretches each picture to full black and white — helps in a dim room), dither
 (*Floyd–Steinberg*, *Atkinson*, *Ordered*, *Threshold*) and mirror image (left and right swapped, like a camera app).
 
-Privacy: the camera is open only while the widget runs; Windows shows its camera light / privacy indicator. Pictures
+Privacy: the camera is open only while the widget runs; Windows shows its camera light / privacy indicator. Webcam
+Mirror is never restored when GxOled starts (also not at sign-in): it always needs a click. Pictures
 exist only in memory long enough to become one 128 × 64 frame; nothing is stored or sent. If Windows' camera privacy
 setting blocks desktop apps, the camera cannot be opened and GxOled says so and goes back to the clock.
 
@@ -64,7 +65,10 @@ belongs to. Example — Game of Life with Hacker Code in the lower right corner:
 }
 ```
 
-Refused (by the Animations editor / import and again by the helper): other widget types, `screen_mirror` and
+A `text.font` must be a font **name** — a bitmap font (`3x5`, `5x7`, `pixel3x5`, `pixel5x7`) or a font installed in
+Windows (`consolas`, `arial` …) — never a path.
+
+Refused (by the Animations editor / import and again by the helper): font paths, other widget types, `screen_mirror` and
 `audio_visualizer` inside an animation profile (they read the screen or the sound and run only from their own page),
 more than 8 widgets, sizes above 512 px, files above 64 KiB.
 

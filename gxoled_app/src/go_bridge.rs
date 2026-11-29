@@ -24,6 +24,10 @@ pub struct Runner {
     pub frames: Receiver<Arc<Bitmap>>,
 }
 fn executable() -> Result<PathBuf> {
+    // One extraction at a time (tests start helpers in parallel; a second writer must not delete the copy a first
+    // one is running).
+    static EXTRACT: Mutex<()> = Mutex::new(());
+    let _guard = EXTRACT.lock().unwrap_or_else(|e| e.into_inner());
     let base = directories::BaseDirs::new().context("GxOled settings directory unavailable")?;
     let folder = base.cache_dir().join("GxOled").join("renderer");
     std::fs::create_dir_all(&folder)?;

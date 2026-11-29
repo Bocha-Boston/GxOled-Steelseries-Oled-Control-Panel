@@ -127,6 +127,12 @@ pub fn sync(config: &Config) {
     guarded(|| modern_ui::sync(config));
 }
 
+/// Like `sync`, but sets every control of the classic window again, also when the settings did not change.
+pub fn resync(config: &Config) {
+    classic::invalidate_sync();
+    sync(config);
+}
+
 pub fn localize(language: ConfigLanguage) {
     classic::localize(language);
     guarded(|| modern_ui::localize(language));

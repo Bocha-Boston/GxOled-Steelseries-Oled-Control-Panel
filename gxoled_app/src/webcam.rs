@@ -212,21 +212,13 @@ fn read_frames(
         MFCreateSourceReaderFromMediaSource(source, &attributes)?
     };
     let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-    let (width, height, default_stride) = unsafe {
+    unsafe {
         let wanted = MFCreateMediaType()?;
         wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
         reader.SetCurrentMediaType(stream, None, &wanted).context("the camera picture cannot be converted to RGB")?;
-        let current = reader.GetCurrentMediaType(stream)?;
-        let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
-        let (w, h) = ((size >> 32) as u32, size as u32);
-        if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
-            return Err(anyhow!("unexpected camera picture size {w}×{h}"));
-        }
-        // A missing stride means tightly packed top-down rows.
-        let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|v| v as i32).unwrap_or((w * 4) as i32);
-        (w as usize, h as usize, stride)
-    };
+    }
+    let (mut width, mut height, mut default_stride) = picture_format(&reader, stream)?;
     let _ = ready.send(Ok(()));
     let studio = settings.studio_settings();
     let interval = Duration::from_millis(1000 / WEBCAM_FPS as u64);
@@ -239,6 +231,11 @@ fn read_frames(
             .context("the camera stopped delivering pictures")?;
         if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 as u32) != 0 {
             return Err(anyhow!("the camera stopped (unplugged?)"));
+        }
+        if flags & (MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32) != 0 {
+            // The camera switched to another picture size: read the new format before touching a buffer.
+            (width, height, default_stride) = picture_format(&reader, stream)?;
+            rgba.resize(width * height * 4, 0);
         }
         let Some(sample) = sample else { continue }; // a stream tick without a picture
         if last.elapsed() < interval {
@@ -257,15 +254,35 @@ fn read_frames(
     Ok(())
 }
 
+/// Size and default stride of the current RGB32 picture.
+fn picture_format(reader: &IMFSourceReader, stream: u32) -> Result<(usize, usize, i32)> {
+    unsafe {
+        let current = reader.GetCurrentMediaType(stream)?;
+        let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
+        let (w, h) = ((size >> 32) as u32, size as u32);
+        if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+            return Err(anyhow!("unexpected camera picture size {w}×{h}"));
+        }
+        // A missing stride means tightly packed top-down rows.
+        let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|v| v as i32).unwrap_or((w * 4) as i32);
+        Ok((w as usize, h as usize, stride))
+    }
+}
+
 /// Copy one RGB32 (B, G, R, X) picture into `rgba`, top row first. `false` when the buffer is too small.
 fn copy_rgba(sample: &IMFSample, width: usize, height: usize, default_stride: i32, rgba: &mut [u8]) -> Result<bool> {
     let buffer = unsafe { sample.ConvertToContiguousBuffer()? };
+    // Every row read below must lie inside the buffer (a format change could otherwise make us read past it).
+    let available = unsafe { buffer.GetCurrentLength()? } as usize;
     // A 2-D buffer knows its own pitch (negative for bottom-up pictures); otherwise the media type's stride.
     if let Ok(two_d) = windows::core::Interface::cast::<IMF2DBuffer>(&buffer) {
         let mut scan0: *mut u8 = std::ptr::null_mut();
         let mut pitch = 0i32;
         unsafe { two_d.Lock2D(&mut scan0, &mut pitch)? };
-        let ok = !scan0.is_null() && pitch.unsigned_abs() as usize >= width * 4;
+        let ok = !scan0.is_null()
+            && pitch.unsigned_abs() as usize >= width * 4
+            // The packed size of the expected picture: a buffer of a smaller picture fails this check.
+            && available >= width * 4 * height;
         if ok {
             for y in 0..height {
                 let row = unsafe { scan0.offset(y as isize * pitch as isize) };
