@@ -172,7 +172,11 @@ impl Drop for Runner {
 #[cfg(test)]
 mod tests {
     use super::{decode_frame, executable};
-    use std::{io::Write, process::{Command, Stdio}};
+    use std::{
+        io::{Read, Write},
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn frames_are_msb_first_and_row_major() {
@@ -187,41 +191,70 @@ mod tests {
         assert_eq!(lit, vec![0, 9, 128 + 7, 8191]);
     }
 
-    /// The helper that is embedded in this very build (Windows CI runs it).
-    #[test]
-    fn the_embedded_helper_draws_hacker_code() {
+    /// Run the embedded helper (the one in this very build) with `args`, feed it `input`, and give up after 60 s
+    /// (a hang must fail the test, not stall CI). Returns (success, stdout, stderr).
+    fn run_helper(args: &[&str], input: Option<&str>) -> (bool, Vec<u8>, String) {
         let exe = executable().expect("helper extracted");
-        let out = Command::new(&exe).args(["--animation", "hacker", "--frames", "3"]).output().expect("helper runs");
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(out.stdout.len(), 3 * 1024, "three 1024-byte frames");
-    }
-
-    #[test]
-    fn the_embedded_helper_refuses_an_animation_profile_that_captures_the_screen() {
-        let exe = executable().expect("helper extracted");
-        let profile = r#"{"refresh_rate_ms":33,"display":{"width":128,"height":64},"widgets":[
-            {"type":"matrix","position":{"x":0,"y":0,"w":128,"h":64}},
-            {"type":"screen_mirror","position":{"x":0,"y":0,"w":128,"h":64}}]}"#;
         let mut child = Command::new(&exe)
-            .args(["--animation", "matrix", "--profile-stdin", "--frames", "1"])
-            .stdin(Stdio::piped())
+            .args(args)
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("helper runs");
-        child.stdin.take().unwrap().write_all(profile.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(!out.status.success());
-        assert!(out.stdout.is_empty(), "no frame of a refused profile");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("not allowed"));
+        if let Some(text) = input {
+            child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        }
+        let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let out = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            let _ = stdout.read_to_end(&mut v);
+            v
+        });
+        let err = std::thread::spawn(move || {
+            let mut v = String::new();
+            let _ = stderr.read_to_string(&mut v);
+            v
+        });
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the helper {args:?} did not finish within 60 s");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        (status.success(), out.join().unwrap(), err.join().unwrap())
+    }
+
+    #[test]
+    fn the_embedded_helper_draws_hacker_code() {
+        let (ok, out, err) = run_helper(&["--animation", "hacker", "--frames", "3"], None);
+        assert!(ok, "{err}");
+        assert_eq!(out.len(), 3 * 1024, "three 1024-byte frames");
+    }
+
+    #[test]
+    fn the_embedded_helper_refuses_an_animation_profile_that_captures_the_screen() {
+        let profile = r#"{"refresh_rate_ms":33,"display":{"width":128,"height":64},"widgets":[
+            {"type":"matrix","position":{"x":0,"y":0,"w":128,"h":64}},
+            {"type":"screen_mirror","position":{"x":0,"y":0,"w":128,"h":64}}]}"#;
+        let (ok, out, err) = run_helper(&["--animation", "matrix", "--profile-stdin", "--frames", "1"], Some(profile));
+        assert!(!ok);
+        assert!(out.is_empty(), "no frame of a refused profile");
+        assert!(err.contains("not allowed"), "{err}");
     }
 
     #[test]
     fn the_embedded_helper_runs_the_visualizer_with_or_without_a_sound_device() {
         // Without an audio output (a CI machine) the SteelClock widget draws "NO AUDIO" instead of failing.
-        let exe = executable().expect("helper extracted");
-        let out = Command::new(&exe).args(["--animation", "visualizer", "--frames", "3"]).output().expect("helper runs");
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(out.stdout.len(), 3 * 1024);
+        let (ok, out, err) = run_helper(&["--animation", "visualizer", "--frames", "3"], None);
+        assert!(ok, "{err}");
+        assert_eq!(out.len(), 3 * 1024);
     }
 }

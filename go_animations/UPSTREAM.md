@@ -34,4 +34,5 @@ https://github.com/pozitronik/steelclock-go (GPL-3.0, the same licence as GxOled
 
 `build-windows.sh` builds `gxoled-animations.exe` reproducibly (`-trimpath -buildvcs=false -ldflags="-s -w -buildid="`,
 `CGO_ENABLED=0`). With the Go version CI uses (`GO_VERSION` in `.github/workflows/build.yml`) the result is
-byte-identical to the committed file; CI and the release workflow rebuild it and fail if it is not.
+byte-identical to the committed file; CI (Linux) rebuilds it and fails if it is not, and the release workflow embeds a
+fresh build of the tagged source.

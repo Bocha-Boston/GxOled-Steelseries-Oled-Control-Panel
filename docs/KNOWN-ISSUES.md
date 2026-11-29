@@ -161,8 +161,9 @@ quality only.
   `*.sh text eol=lf`, so a CRLF checkout breaks `build.sh`.
 - **udev rules** use `MODE="0666"` (any local user may talk to the HID device); `TAG+="uaccess"` would be tighter. All six supported
   product IDs are covered since v0.6.2.
-- **The embedded Go helper.** Since v0.7.0 it is built reproducibly and CI (Linux and Windows) plus the release workflow
-  fail unless `go_animations/gxoled-animations.exe` is byte-identical to the build of the committed source. Left:
+- **The embedded Go helper.** Since v0.7.0 it is built reproducibly: CI on Linux fails unless
+  `go_animations/gxoled-animations.exe` is byte-identical to the build of the committed source, and the release workflow
+  embeds a fresh build of the tagged source. Left:
   `gxoled_app/src/go_bridge.rs` reads the whole 4 MB EXE on every start of a source and replaces the extracted copy by
   remove-then-rename (a locked old copy or a virus scanner can make an update fail).
 - **Third-party notices** list crates by licence; they do not reproduce each crate's own copyright line (a generated `cargo about`

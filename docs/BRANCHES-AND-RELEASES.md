@@ -48,7 +48,7 @@ the three that may still be listed are in [`release-notes/`](../release-notes/);
    the section is stale, when the newest changelog entry is not the version in `Cargo.toml`, when the README does not name that version in its
    download links, or when the release notes are missing or too long.
 4. If the Go code changed, rebuild `go_animations/gxoled-animations.exe` with `go_animations/build-windows.sh` (Go 1.24.7)
-   and commit it: CI and the release workflow fail unless it is byte-identical to the build of the source.
+   and commit it: CI fails unless it is byte-identical to the build of the source (the release embeds a fresh build).
    Push the work branch and wait for the *Build* workflow (unit tests on Linux, the Go helper, Windows MSVC build and tests).
 5. Push `release/vX.Y.Z-advanced`. The *Release* workflow checks the branch name, the version, the classic-UI markers and the notes file,
    runs `cargo check`, the unit tests and the release build, and creates tag `vX.Y.Z` with `GxOled.Advanced.vX.Y.Z.exe`,
