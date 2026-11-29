@@ -1,3 +1,8 @@
 # Windows batch launchers must keep CRLF line endings even when checked out on Linux.
 *.cmd text eol=crlf
 *.bat text eol=crlf
+# Shell scripts must keep LF (a CRLF checkout breaks them).
+*.sh text eol=lf
+# The Go helper is built byte-for-byte reproducibly; its embedded JSON profiles must have the same bytes on every
+# checkout (a Windows checkout used to turn LF into CRLF, so the helper built there differed from the committed one).
+go_animations/** -text

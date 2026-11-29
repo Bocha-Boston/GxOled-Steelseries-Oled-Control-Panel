@@ -157,13 +157,15 @@ quality only.
 - **CI duplication:** `actions/cache` on `~/.cargo` and `target` overlaps the cache of `setup-rust-toolchain`, and push + pull-request
   runs everything twice for same-repository branches.
 - **Flatpak.** `flatpak/build.sh` clones `flathub/shared-modules` at its moving HEAD and runs `cargo vendor` without `--locked`; the
-  metainfo has no `<releases>`, `<url>` or content rating; the sandbox asks for `--device=all`; `.gitattributes` has no
-  `*.sh text eol=lf`, so a CRLF checkout breaks `build.sh`.
+  metainfo has no `<releases>`, `<url>` or content rating; the sandbox asks for `--device=all`. (Since v0.7.0 `.gitattributes`
+  keeps `*.sh` files at LF line endings, so a Windows checkout no longer breaks `build.sh`.)
 - **udev rules** use `MODE="0666"` (any local user may talk to the HID device); `TAG+="uaccess"` would be tighter. All six supported
   product IDs are covered since v0.6.2.
 - **The embedded Go helper.** Since v0.7.0 it is built reproducibly: CI on Linux fails unless
   `go_animations/gxoled-animations.exe` is byte-identical to the build of the committed source, and the release workflow
-  embeds a fresh build of the tagged source. Left:
+  embeds a fresh build of the tagged source. The v0.7.0 release embeds the Windows build, which differs from the committed
+  file only in the line endings of the embedded JSON profiles (a Windows checkout turned LF into CRLF; harmless for the
+  JSON). `.gitattributes` now keeps `go_animations/` byte-exact on every checkout. Left:
   `gxoled_app/src/go_bridge.rs` reads the whole 4 MB EXE on every start of a source and replaces the extracted copy by
   remove-then-rename (a locked old copy or a virus scanner can make an update fail).
 - **Third-party notices** list crates by licence; they do not reproduce each crate's own copyright line (a generated `cargo about`
