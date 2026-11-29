@@ -12,10 +12,11 @@ why the release workflow also refuses a tag that already exists.
 
 | Tag | Release | Notes |
 | --- | --- | --- |
-| `v0.6.2` | GxOled Advanced v0.6.2 | Current. New logo and icons, GIFs and animations at their real speed, burn-in mode fix for the big clocks, supervised Go helper, deep bug audit. Assets: `GxOled.Advanced.v0.6.2.exe`, `SHA256SUMS.txt`, `THIRD_PARTY_NOTICES.md`. |
+| `v0.7.0` | GxOled Advanced v0.7.0 | Current. Widgets page (Screen Mirror, Webcam Mirror), Audio Visualizer, Hacker Code, sample GIF, Start with Windows fix, reproducible Go helper. Assets: `GxOled.Advanced.v0.7.0.exe`, `SHA256SUMS.txt`, `THIRD_PARTY_NOTICES.md`. |
+| `v0.6.2` | GxOled Advanced v0.6.2 | Previous. New logo and icons, GIFs and animations at their real speed, burn-in mode fix, deep bug audit. |
 | `stable` | GxOled Light v0.4.0 | Older light build (`GxOled.Light.v0.4.0.exe`, `gxoled-cli.exe`). Fallback; do not touch. |
 
-Older releases (`v0.6.1`, `v0.6.0`, `v0.5.3` and the earlier ones) are superseded; their change notes stay in
+Older releases (`v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.3` and the earlier ones) are superseded; their change notes stay in
 [`CHANGELOG.md`](../CHANGELOG.md) and in the README's *Changelogs* section. Short, heading-only replacements for the long bodies of
 the three that may still be listed are in [`release-notes/`](../release-notes/); the owner can apply them with
 `gh release edit v0.6.1 --notes-file release-notes/v0.6.1.md` (likewise `v0.6.0`, `v0.5.3`).
@@ -26,9 +27,9 @@ the three that may still be listed are in [`release-notes/`](../release-notes/);
 | --- | --- |
 | `main` | Source of the latest release. |
 | `release/v<version>-advanced` | One per release; pushing it builds the Windows EXE (MSVC, `--locked`), records its SHA-256 and publishes the GitHub release (`.github/workflows/release.yml`). The workflow refuses to run when the branch name does not match the version in `Cargo.toml`, and refuses an existing release **or tag**. |
-| `release/v0.5.0-advanced` … `release/v0.6.1-advanced` | Source lines of the earlier releases (references; their releases are removed or being removed). |
+| `release/v0.5.0-advanced` … `release/v0.6.2-advanced` | Source lines of the earlier releases (references; their releases are removed or being removed). |
 | `release/v0.5.3-beta`, `release/v0.5.3-beta.2` | Source of the two trial pre-releases (the beta workflow was retired with v0.5.3). |
-| `development/modern-ui-beta` | Working branch of the modern interface and everything after it (v0.5.3 – v0.6.2). Kept. |
+| `development/modern-ui-beta` | Working branch of the modern interface and everything after it (v0.5.3 – v0.7.0). Kept. |
 | `diagnostics/osd-frame-stamp`, `diagnostics/volume-osd-timing` | The frame-stamp tooling that measured the volume-screen delay for v0.5.2 (see [`VOLUME_OSD_HANDOFF.md`](VOLUME_OSD_HANDOFF.md)); not part of the product. The tags `diag-osd-stamp-*` mark its builds. |
 | `fix/media-overlay-and-version-v050` | Older fix branch, already contained in `main`. |
 | `automation/republish-exact-v0.5.0` | CI that rebuilds and replaces v0.5.0 from user-provided source. Do not re-run casually. |
@@ -46,7 +47,9 @@ the three that may still be listed are in [`release-notes/`](../release-notes/);
    `python3 tools/sync_readme_changelog.py` to refresh the README's *Changelogs* section. CI runs the same script with `--check`: it fails when
    the section is stale, when the newest changelog entry is not the version in `Cargo.toml`, when the README does not name that version in its
    download links, or when the release notes are missing or too long.
-4. Push the work branch and wait for the *Build* workflow (unit tests on Linux, the Go helper, Windows MSVC build and tests).
+4. If the Go code changed, rebuild `go_animations/gxoled-animations.exe` with `go_animations/build-windows.sh` (Go 1.24.7)
+   and commit it: CI and the release workflow fail unless it is byte-identical to the build of the source.
+   Push the work branch and wait for the *Build* workflow (unit tests on Linux, the Go helper, Windows MSVC build and tests).
 5. Push `release/vX.Y.Z-advanced`. The *Release* workflow checks the branch name, the version, the classic-UI markers and the notes file,
    runs `cargo check`, the unit tests and the release build, and creates tag `vX.Y.Z` with `GxOled.Advanced.vX.Y.Z.exe`,
    `SHA256SUMS.txt` (valid for `sha256sum -c`) and `THIRD_PARTY_NOTICES.md`. Fast-forward `main` to the released commit.

@@ -156,6 +156,15 @@ fn snapshot(c: &Config) -> Snapshot {
     if c.startup {
         checked.push(ids::STARTUP);
     }
+    if c.audio_visualizer {
+        checked.push(ids::VISUALIZER);
+    }
+    match c.widget {
+        Some(super::widgets::WidgetKind::ScreenMirror) => checked.push(ids::WIDGET_SCREEN_ON),
+        Some(super::widgets::WidgetKind::WebcamMirror) => checked.push(ids::WIDGET_WEBCAM_ON),
+        None => {}
+    }
+    checked.extend(super::widgets::ui::checked_ids(&c.screen_mirror, &c.webcam_mirror));
     checked.sort_unstable();
     Snapshot {
         checked,
@@ -532,6 +541,10 @@ fn menu_event_for(id: u32) -> Option<MenuEvent> {
         ids::QUIT_STOCK_UI => MenuEvent::SetQuitMode(ConfigQuitMode::StockUi),
         ids::IDLE => MenuEvent::ToggleIdleFromWindow,
         ids::MEDIA => MenuEvent::ToggleMediaFromWindow,
+        ids::VISUALIZER => MenuEvent::ToggleVisualizer,
+        ids::WIDGET_SCREEN => MenuEvent::ToggleWidget(super::widgets::WidgetKind::ScreenMirror),
+        ids::WIDGET_WEBCAM => MenuEvent::ToggleWidget(super::widgets::WidgetKind::WebcamMirror),
+        id if ids::is_widget_setting(id) => MenuEvent::WidgetSetting(id),
         id if (ids::VOLUME_HOLD_BASE..ids::VOLUME_HOLD_BASE + super::VOLUME_OSD_HOLD_CHOICES_MS.len() as u32).contains(&id) => {
             MenuEvent::SetVolumeOsdHold(super::VOLUME_OSD_HOLD_CHOICES_MS[(id - ids::VOLUME_HOLD_BASE) as usize])
         }
@@ -911,6 +924,8 @@ mod tests {
             ids::STARTUP, ids::GIF_ADD, ids::GIF_TOGGLE, ids::ANIM_STOP, ids::SHIFT_OFF, ids::SHIFT_LOW, ids::SHIFT_HIGH,
             ids::BURN_OFF, ids::BURN_WIDE, ids::BURN_NO_OVERLAP, ids::NOTIFY_OFF, ids::NOTIFY_NOTIFY, ids::NOTIFY_ALWAYS,
             ids::NOTIFY_CONNECTED, ids::NOTIFY_DISCONNECTED, ids::QUIT_SCREENSAVER, ids::QUIT_STOCK_UI, ids::IDLE, ids::MEDIA,
+            ids::VISUALIZER, ids::WIDGET_SCREEN, ids::WIDGET_WEBCAM, ids::SCREEN_SCALE_BASE, ids::SCREEN_DISPLAY_ALL,
+            ids::WEBCAM_MIRROR, ids::WEBCAM_CAMERA_BASE + 2,
         ];
         for id in mapped {
             assert!(menu_event_for(id).is_some(), "id {id} has no MenuEvent");
@@ -940,6 +955,10 @@ mod tests {
         assert!(s.checked.contains(&ids::UI_CLASSIC));
         assert!(!s.checked.contains(&ids::UI_MODERN));
         assert!(s.checked.contains(&(ids::VOLUME_HOLD_BASE + 3)), "2.5 s is the default");
+        assert!(s.checked.contains(&ids::VISUALIZER), "the audio visualizer is on by default");
+        assert!(!s.checked.contains(&ids::WIDGET_SCREEN_ON) && !s.checked.contains(&ids::WIDGET_WEBCAM_ON));
+        c.widget = Some(super::super::widgets::WidgetKind::WebcamMirror);
+        assert!(snapshot(&c).checked.contains(&ids::WIDGET_WEBCAM_ON));
         assert_eq!(s.brightness, Some(7));
         let mut sorted = s.checked.clone();
         sorted.sort_unstable();

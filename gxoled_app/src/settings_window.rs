@@ -301,13 +301,16 @@ const PROFILE_MATRIX: &str=include_str!("../../go_animations/cmd/renderer/profil
 const PROFILE_HYPERSPACE: &str=include_str!("../../go_animations/cmd/renderer/profiles/hyperspace.json");
 const PROFILE_STARWARS: &str=include_str!("../../go_animations/cmd/renderer/profiles/starwars_intro.json");
 const PROFILE_LIFE: &str=include_str!("../../go_animations/cmd/renderer/profiles/game_of_life.json");
+const PROFILE_HACKER: &str=include_str!("../../go_animations/cmd/renderer/profiles/hacker_code.json");
 fn profile_name(a:super::GoAnimation)->&'static str {match a {
     super::GoAnimation::Matrix=>"matrix", super::GoAnimation::Hyperspace=>"hyperspace",
-    super::GoAnimation::StarWars=>"starwars",super::GoAnimation::GameOfLife=>"life"
+    super::GoAnimation::StarWars=>"starwars",super::GoAnimation::GameOfLife=>"life",
+    super::GoAnimation::HackerCode=>"hacker"
 }}
 pub(super) fn profile_default(a:super::GoAnimation)->&'static str {match a {
     super::GoAnimation::Matrix=>PROFILE_MATRIX, super::GoAnimation::Hyperspace=>PROFILE_HYPERSPACE,
-    super::GoAnimation::StarWars=>PROFILE_STARWARS, super::GoAnimation::GameOfLife=>PROFILE_LIFE
+    super::GoAnimation::StarWars=>PROFILE_STARWARS, super::GoAnimation::GameOfLife=>PROFILE_LIFE,
+    super::GoAnimation::HackerCode=>PROFILE_HACKER
 }}
 fn profile_path(a:super::GoAnimation)->Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base|base.config_dir().join("GxOled").join("profiles").join(format!("{}.json",profile_name(a))))
@@ -318,19 +321,35 @@ fn profile_path(a:super::GoAnimation)->Option<std::path::PathBuf> {
 pub(super) fn custom_directory()->Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base|base.config_dir().join("GxOled").join("profiles").join("custom"))
 }
+/// Widget types an animation profile may use. The first widget decides which animation the profile belongs to.
+/// Types that read the screen or the sound (screen_mirror, audio_visualizer) are not accepted here: they run only
+/// from the Widgets and Media pages. The Go helper checks the same rules again.
+fn animation_kind_of_type(ty:&str)->Option<GoAnimation> {
+    match ty {"matrix"=>Some(GoAnimation::Matrix),"hyperspace"=>Some(GoAnimation::Hyperspace),
+        "starwars_intro"=>Some(GoAnimation::StarWars),"game_of_life"=>Some(GoAnimation::GameOfLife),
+        "hacker_code"=>Some(GoAnimation::HackerCode),_=>None}
+}
 fn profile_kind_for_json(value:&serde_json::Value)->Option<GoAnimation> {
     let ty=value.get("widgets")?.as_array()?.first()?.get("type")?.as_str()?;
-    match ty {"matrix"=>Some(GoAnimation::Matrix),"hyperspace"=>Some(GoAnimation::Hyperspace),
-        "starwars_intro"=>Some(GoAnimation::StarWars),"game_of_life"=>Some(GoAnimation::GameOfLife),_=>None}
+    animation_kind_of_type(ty)
 }
+/// Most widgets one profile may layer (the Go helper's limit).
+const MAX_PROFILE_WIDGETS: usize = 8;
 pub(super) fn valid_profile_text(text:&str)->Result<GoAnimation,String> {
     if text.len()>65_536 {return Err("Profile exceeds 64 KiB".into());}
     let value:serde_json::Value=serde_json::from_str(text).map_err(|e|format!("Invalid JSON: {e}"))?;
     let kind=profile_kind_for_json(&value).ok_or("Unsupported animation widget")?;
+    let widgets=value["widgets"].as_array().map(|v|v.as_slice()).unwrap_or(&[]);
     if value["display"]["width"]!=128 || value["display"]["height"]!=64 ||
-        value["widgets"].as_array().is_none_or(|v|v.len()!=1) ||
+        widgets.is_empty() || widgets.len()>MAX_PROFILE_WIDGETS ||
         !(10..=1000).contains(&value["refresh_rate_ms"].as_u64().unwrap_or(0)) {
-        return Err("Only one 128x64 widget and refresh_rate_ms 10–1000 are supported".into());
+        return Err("A 128x64 profile with 1 to 8 widgets and refresh_rate_ms 10–1000 is needed".into());
+    }
+    if let Some(bad)=widgets.iter().filter_map(|w|w["type"].as_str()).find(|ty|animation_kind_of_type(ty).is_none()) {
+        return Err(format!("Widget type '{bad}' cannot be used in an animation profile"));
+    }
+    if widgets.iter().any(|w|w["type"].as_str().is_none()) {
+        return Err("Every widget needs a type".into());
     }
     Ok(kind)
 }
@@ -340,6 +359,7 @@ pub(super) fn profile_entries()->Vec<ProfileEntry>{
         ProfileEntry{label:"Hyperspace — Default".into(),animation:GoAnimation::Hyperspace,custom:None},
         ProfileEntry{label:"Star Wars Intro — Default".into(),animation:GoAnimation::StarWars,custom:None},
         ProfileEntry{label:"Game of Life — Default".into(),animation:GoAnimation::GameOfLife,custom:None},
+        ProfileEntry{label:"Hacker Code — Default".into(),animation:GoAnimation::HackerCode,custom:None},
     ];
     if let Some(dir)=custom_directory(){if let Ok(paths)=std::fs::read_dir(dir){
         for item in paths.flatten() {
@@ -874,7 +894,7 @@ fn paint_panels(dc:Handle, s:&State,cw:i32,ch:i32){
         if s.page!=5 {
             draw_label(dc,"SteelSeries  •  128 x 64",
                 &Rect{left:p_x,top:346,right:cw-18,bottom:374},muted,false);
-            draw_label(dc,"GxOled Advanced v0.6.2",
+            draw_label(dc,"GxOled Advanced v0.7.0",
                 &Rect{left:p_x,top:395,right:cw-20,bottom:422},muted,false);
             rounded(dc,&Rect{left:p_x-4,top:458,right:cw-25,bottom:555},
                 if dark{color(30,35,43)}else{color(240,249,248)},border,16);
@@ -1256,7 +1276,7 @@ pub fn create(tx:Sender<MenuEvent>) -> Result<(),String> {
     make(4,"BUTTON","Show media metadata",ID_MEDIA,244,120,250,32,3|WS_TABSTOP);
     make(4,"STATIC","Media replaces the clock while music is playing. The clock returns after playback stops. Animations remain exclusive.",716,244,176,355,95,0);
     // About: open-source credits on the left, embedded publisher QR on the right.
-    make(5,"STATIC","GxOled  /  MehmetNY",0,244,75,350,32,0);
+    make(5,"STATIC","GxOled  /  Bocha-Boston",0,244,75,350,32,0);
     make(5,"BUTTON","GitHub · GxOled Advanced",369,244,119,355,37,0);
     make(5,"BUTTON","Ko-fi · Support GxOled",ID_KOFI,244,163,355,37,0);
     make(5,"STATIC","GxOled builds on JerwuQu/ggoled; animations come from pozitronik/steelclock-go. Their original developers deserve the biggest thanks.",ID_ABOUT_CREDITS,244,220,385,155,0);
@@ -1319,7 +1339,7 @@ pub fn sync(config:&Config){
         ConfigClockStyle::AnalogRound=>312,ConfigClockStyle::AnalogSquare=>313,ConfigClockStyle::CasioF91W=>314};
     let anim_id=match config.go_animation{None=>330,Some(GoAnimation::Matrix)=>331,
         Some(GoAnimation::Hyperspace)=>332,Some(GoAnimation::StarWars)=>333,
-        Some(GoAnimation::GameOfLife)=>334};
+        Some(GoAnimation::GameOfLife)=>334,Some(GoAnimation::HackerCode)=>335};
     let time_id=match config.time_mode{ConfigTimeMode::Off=>320,ConfigTimeMode::H24=>321,ConfigTimeMode::H12=>322};
     let shift_id=match config.oled_shift {ConfigShiftMode::Off=>620,ConfigShiftMode::Low=>621,ConfigShiftMode::High=>622};
     let burn_id=match config.clock_burn_in_mode(){ClockBurnInMode::Off=>625,ClockBurnInMode::Wide=>626,ClockBurnInMode::NoOverlap=>627};
@@ -1401,7 +1421,7 @@ pub fn preview(bitmap:&gxoled_lib::Bitmap) {
 }
 
 /// The project page (the repository's current name; the About page of v0.6.1 and earlier pointed at a former one).
-const PROJECT_URL: &str = "https://github.com/MehmetNY/GxOled-Steelseries-Oled-Control-Panel";
+const PROJECT_URL: &str = "https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel";
 pub(super) fn open_github() {
     let url=wide(PROJECT_URL);
     let op=wide("open");

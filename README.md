@@ -4,18 +4,18 @@
 
 <p align="center">
   <b>An unofficial OLED control panel for compatible SteelSeries base stations.</b><br>
-  Clock styles, burn-in mitigation, SteelClock-Go animations, a GIF editor, brightness controls and a native Windows settings window — built on <a href="https://github.com/JerwuQu/ggoled">JerwuQu/ggoled</a>.
+  Clock styles, burn-in mitigation, SteelClock-Go animations, an audio visualizer, screen and webcam mirrors, a GIF editor, brightness controls and a native Windows settings window — built on <a href="https://github.com/JerwuQu/ggoled">JerwuQu/ggoled</a>.
 </p>
 
 <p align="center">
-  <a href="https://github.com/MehmetNY/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.6.2"><img alt="Release v0.6.2" src="https://img.shields.io/badge/release-v0.6.2-ff6b00?style=for-the-badge"></a>
+  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.7.0"><img alt="Release v0.7.0" src="https://img.shields.io/badge/release-v0.7.0-ff6b00?style=for-the-badge"></a>
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows-1f2937?style=for-the-badge">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-1f2937?style=for-the-badge"></a>
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-1f2937?style=for-the-badge">
 </p>
 
 <p align="center">
-  <a href="https://github.com/MehmetNY/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.6.2"><b>Download v0.6.2</b></a>
+  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.7.0"><b>Download v0.7.0</b></a>
   &nbsp;·&nbsp; <a href="#new-in-this-release">New</a>
   &nbsp;·&nbsp; <a href="#features">Features</a>
   &nbsp;·&nbsp; <a href="#gallery">Gallery</a>
@@ -25,30 +25,31 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/gxoled-advanced-main.gif" alt="A tour of the GxOled Advanced v0.6.2 settings window: the pages, the clock styles and GIF Studio, with the Live OLED panel following every change" width="900"><br>
-  <sub>The modern settings window of v0.6.2 (recording): the Live OLED panel on the right shows what the base station displays.</sub>
+  <img src="docs/images/gxoled-advanced-main.gif" alt="A tour of the GxOled Advanced settings window: the pages, the clock styles and GIF Studio, with the Live OLED panel following every change" width="900"><br>
+  <sub>The modern settings window (recorded with v0.6.2): the Live OLED panel on the right shows what the base station displays.</sub>
 </p>
 
 ## New in this release
 
-**v0.6.2** — a new logo and icon set, GIFs and animations at their real speed, a burn-in fix for the big clocks and a deep bug audit.
+**v0.7.0** — a Widgets page with screen and webcam mirrors, an audio visualizer, the Hacker Code animation, a sample GIF and a working *Start with Windows* switch.
 
-- **New logo and icons** — a pixel "Gx" mark. **Black** means GxOled is running; the **red** tray icon means *no base station (DAC) is connected*, so the OLED is not being driven.
-- **GIFs and animations play at their real speed** on the OLED (their frame times used to be rounded up to the 33 ms render tick).
-- **"No overlapping Pixels" now moves the big clocks** (round / square analog, Digital Big) instead of leaving them in the middle.
-- **A stopped Go animation helper is noticed**, restarted and explained instead of leaving a blank screen.
-- **Safer settings and start-up** — an unreadable `config.toml` is kept as `config.toml.bad`; tray clicks made before the base station connects are replayed; the *Start with Windows* entry is repaired after an update.
-- **Windows polish** — a minimised settings window stops using resources, the header shows the real model and the connection state, the tray icon disappears when you quit.
-- **Turkish letters ş ğ İ** are drawn correctly in OLED text.
-- **Redesigned README and short release notes** — every detail is written once, in [`CHANGELOG.md`](CHANGELOG.md), and shown per version under [Changelogs](#changelogs).
+- **Widgets page** — **Screen Mirror** (SteelClock's widget: your screen on the OLED, fit / fill / stretch, three dither modes, 10 – 30 fps) and **Webcam Mirror** (new: your webcam through the GIF Studio pipeline; the camera is on only while it runs). The page is also where system monitors (CPU, GPU, memory, network, disk) are planned.
+- **Audio Visualizer** on the Media page, on by default — SteelClock's spectrum of the sound while music plays; with *Show media metadata* a new track shows its title first.
+- **Hacker Code** — SteelClock's typing-code animation, next to Matrix Rain, Hyperspace, Star Wars Intro and Game of Life.
+- **Sample GIF** — GIF Studio comes with a "space cat" GIF (picture: *Cover*); it plays by itself on the very first start and after a week without GxOled.
+- **Start with Windows can be switched off again** — also right after sign-in, and the switch now shows what Windows really does (including Task Manager's "disabled").
+- **Repository owner: Bocha-Boston** — About page and links updated.
+- **Go helper built from its source** — CI checks that the shipped helper is byte-identical to its source; layered SteelClock profiles (up to 8 widgets).
 
-Compiled and unit-tested in CI; **not verified on a physical base station**. What the audit found and left open: [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md).
+Compiled and unit-tested in CI; **not verified on a physical base station**. Details: [`docs/WIDGETS.md`](docs/WIDGETS.md) · open points: [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md).
 
 ## Features
 
 - **Clock gallery** — digital standard/large, round/square analog, and Casio-inspired digital dial; a live 128 × 64 OLED preview.
 - **OLED burn-in mitigation** — an independent screen shifter plus clock-specific **Random Movements** and **No overlapping Pixels** modes. These distribute static pixel usage; they **do not guarantee** that burn-in cannot occur.
-- **SteelClock-Go animations** — **Matrix Rain**, **Hyperspace**, **Star Wars Intro**, and **Game of Life**, including editable/importable/exportable 128 × 64 JSON profiles. The original Go renderer runs as a supervised helper; GxOled retains control of the USB/OLED connection.
+- **SteelClock-Go animations** — **Matrix Rain**, **Hyperspace**, **Star Wars Intro**, **Game of Life** and **Hacker Code**, including editable/importable/exportable 128 × 64 JSON profiles (up to 8 layered widgets). The original Go renderer runs as a supervised helper; GxOled retains control of the USB/OLED connection.
+- **Widgets** — **Screen Mirror** (SteelClock) and **Webcam Mirror** (GxOled) on the OLED; system monitors are planned for the same page ([`docs/WIDGETS.md`](docs/WIDGETS.md)).
+- **Audio Visualizer** — SteelClock's spectrum bars of the sound that plays, shown while music plays (Media page, on by default).
 - **GIF Studio** — edit a GIF for the OLED: fit/rotate/mirror/zoom/shift, background, brightness/contrast/gamma/threshold/auto levels, Floyd–Steinberg, Atkinson, ordered, threshold or no dithering, speed, minimum frame time, trim and loop, with live source and OLED-result previews. Play it on the base station, save the settings as a project, export the result as a two-colour GIF. Processing model after [GGIF-Studio](https://github.com/D4rkTT/GGIF-Studio) (MIT); layers, text and a timeline are not included yet. Details: [`docs/GIF-STUDIO.md`](docs/GIF-STUDIO.md).
 - **Display & daily controls** — device brightness levels 1–10, idle screensaver/stock display behavior, native volume overlay cooperation with a selectable hold time (**Display → Volume screen time**, 1–5 s, default 2.5 s), and optional media information.
 - **Native Windows settings** — modern interface (default) or the classic window in the same EXE, dark/light, English/Türkçe, Tray/Window/Hybrid modes, optional Windows startup, and saved preferences ([`docs/MODERN-UI.md`](docs/MODERN-UI.md)).
@@ -78,7 +79,7 @@ Compiled and unit-tested in CI; **not verified on a physical base station**. Wha
 
 ## Get started
 
-1. Download [**`GxOled.Advanced.v0.6.2.exe`**](https://github.com/MehmetNY/GxOled-Steelseries-Oled-Control-Panel/releases/download/v0.6.2/GxOled.Advanced.v0.6.2.exe) from the [v0.6.2 release](https://github.com/MehmetNY/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.6.2). To verify it, compare its SHA-256 with `SHA256SUMS.txt` (next to the download, `sha256sum -c SHA256SUMS.txt` does it).
+1. Download [**`GxOled.Advanced.v0.7.0.exe`**](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/download/v0.7.0/GxOled.Advanced.v0.7.0.exe) from the [v0.7.0 release](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.7.0). To verify it, compare its SHA-256 with `SHA256SUMS.txt` (next to the download, `sha256sum -c SHA256SUMS.txt` does it).
 2. Connect a supported **SteelSeries base station** over USB and run GxOled.
 3. Open **Settings** (using the tray icon or the configured window mode). Select **Clock**, **Animations**, **GIF Studio**, or **Display**.
 4. Use **Display → Clock burn-in protection** for clock movement, and **Display → OLED screen shift** for whole-screen shifting.
@@ -108,8 +109,10 @@ GxOled combines a Rust device backend, an SDL3/tray application, native Win32 se
 | `gxoled_app/src/settings_window.rs` | **Classic** native Windows settings UI — preserve its layout; it stays selectable and is the automatic fallback |
 | `gxoled_app/src/modern_window.rs`, `modern_ui.rs`, `settings_ui.rs` | Modern settings interface (Win32 host, bridge, style switch) — see [`docs/MODERN-UI.md`](docs/MODERN-UI.md) |
 | `gxoled_app/src/go_bridge.rs` | Starts and supervises the Go helper and consumes raw monochrome frames |
-| `go_animations/internal/widget/` | Four upstream-derived SteelClock-Go animation implementations |
-| `go_animations/cmd/renderer/` | Headless Go process and embedded default animation profiles |
+| `gxoled_app/src/sources.rs`, `widgets.rs`, `webcam.rs` | One frame source at a time (animation, visualizer, screen / webcam mirror), widget settings, the Media Foundation webcam — see [`docs/WIDGETS.md`](docs/WIDGETS.md) |
+| `gxoled_app/src/startup.rs` | *Start with Windows* (Run key + Task Manager's StartupApproved mark) |
+| `go_animations/internal/widget/` | Upstream SteelClock-Go widgets: Matrix, Hyperspace, Star Wars Intro, Game of Life, Hacker Code, Audio Visualizer, Screen Mirror |
+| `go_animations/cmd/renderer/` | Headless Go process: registry-backed dispatch, profile validation, layered compositing, embedded default profiles |
 | `gxoled_cli/src/main.rs` | Standalone command-line controls |
 | `assets/branding/`, `gxoled_app/assets/`, `tools/make_branding.py` | Logo and icon masters, the icons the EXE embeds, and the generator — see [`docs/BRANDING.md`](docs/BRANDING.md) |
 | `tools/sync_readme_changelog.py`, `release-notes/` | Builds the *Changelogs* section below from `CHANGELOG.md`; the short text that becomes each GitHub release body |
@@ -117,7 +120,7 @@ GxOled combines a Rust device backend, an SDL3/tray application, native Win32 se
 
 **Frame ownership:** Go renders `128 × 64` single-bit frames (1,024 bytes, MSB-first). Rust receives those frames and is the **only component** that writes to the base station via USB/HID. The Go helper does not contact the device or GameSense. Do not add a second simultaneous OLED writer.
 
-**Third-party provenance:** the app is derived from [JerwuQu/ggoled](https://github.com/JerwuQu/ggoled); the four Go widgets and supporting code derive from [pozitronik/steelclock-go](https://github.com/pozitronik/steelclock-go) (see [`go_animations/UPSTREAM.md`](go_animations/UPSTREAM.md)). GIF Studio is an independent Rust reimplementation of the processing model of [D4rkTT/GGIF-Studio](https://github.com/D4rkTT/GGIF-Studio) (MIT), not a bundled Electron UI. Licences and notices: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Preserve licenses and attribution.
+**Third-party provenance:** the app is derived from [JerwuQu/ggoled](https://github.com/JerwuQu/ggoled); the seven Go widgets and supporting code derive from [pozitronik/steelclock-go](https://github.com/pozitronik/steelclock-go) (see [`go_animations/UPSTREAM.md`](go_animations/UPSTREAM.md)). GIF Studio is an independent Rust reimplementation of the processing model of [D4rkTT/GGIF-Studio](https://github.com/D4rkTT/GGIF-Studio) (MIT), not a bundled Electron UI. Licences and notices: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Preserve licenses and attribution.
 
 </details>
 
@@ -140,18 +143,19 @@ cargo build --locked --release -p gxoled_cli
 
 On Linux no device is needed for the tests: `cargo test --locked -p gxoled_lib -p gxoled_draw -p gxoled_studio -p gxoled_ui`; the `gxoled_app` tests run there too with `--features gxoled_app/sdl3-static` (it builds SDL3 and needs `cmake` and the X11 development packages). The Windows-only code is compiled only on Windows.
 
-**Go renderer:** `go_animations/gxoled-animations.exe` is embedded at compile time using `include_bytes!`. The source contains this helper; do not delete it as “build junk”. When changing Go widget code, regenerate it **before** building the Rust app:
+**Go renderer:** `go_animations/gxoled-animations.exe` is embedded at compile time using `include_bytes!`. The source contains this helper; do not delete it as “build junk”. When changing Go widget code, regenerate it **before** building the Rust app, with **Go 1.24.7** (the version CI uses):
 
 ```powershell
 cd go_animations
 go vet ./...
 go test ./...
-go build -trimpath -ldflags="-s -w" -o gxoled-animations.exe ./cmd/renderer
+$env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='amd64'
+go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o gxoled-animations.exe ./cmd/renderer
 cd ..
 cargo build --locked --release -p gxoled_app --features sdl3-static
 ```
 
-Go 1.23+ is required by `go_animations/go.mod` when rebuilding the helper. CI (job *Go animation helper*) runs `go vet`, `go test` and checks that the two copies of the built-in profiles are identical; it does **not** rebuild the committed EXE, so rebuild and test it yourself before committing a new one. A successful compile does **not** validate physical OLED hardware.
+(On Linux / macOS: `go_animations/build-windows.sh`.) The build is reproducible: CI (job *Go animation helper* on Linux, and the Windows job) rebuilds the helper and **fails if the committed EXE differs by a single byte** from the build of the committed source; the release workflow checks the same. It also runs `gofmt`, `go vet` (Linux and Windows), `go test`, and checks that the two copies of the built-in profiles are identical. A successful compile does **not** validate physical OLED hardware.
 
 **Python helpers** (standard library only, except Pillow for the branding script): `python3 tools/sync_readme_changelog.py --check` and `python3 -m unittest discover -s tools` run in CI as well.
 
@@ -160,16 +164,16 @@ Go 1.23+ is required by `go_animations/go.mod` when rebuilding the helper. CI (j
 <details>
 <summary><strong>3. Animation profiles — JSON tutorial and validation rules</strong></summary>
 
-The built-in presets are in [`go_animations/profiles/128x64/`](go_animations/profiles/128x64/) and the embedded renderer copies are in [`go_animations/cmd/renderer/profiles/`](go_animations/cmd/renderer/profiles/). Supported widget types: `matrix`, `hyperspace`, `starwars_intro`, `game_of_life`.
+The built-in presets are in [`go_animations/profiles/128x64/`](go_animations/profiles/128x64/) and the embedded renderer copies are in [`go_animations/cmd/renderer/profiles/`](go_animations/cmd/renderer/profiles/). Animation widget types: `matrix`, `hyperspace`, `starwars_intro`, `game_of_life`, `hacker_code`. (`audio_visualizer` and `screen_mirror` run only from the Media and Widgets pages, never from an animation profile.)
 
 To make a custom animation profile in the Windows interface:
 
-1. Open **Animations**, choose one of the four engines and select **New Profile**, **Import** or **Edit**.
+1. Open **Animations**, choose one of the five engines and select **New Profile**, **Import** or **Edit**.
 2. For a new profile, use **Reset** in the JSON editor to populate a valid default template.
 3. Change settings for that widget only; save/apply the configuration and select the profile.
 4. Export the profile before experimenting with complex changes.
 
-The validator expects exactly **one widget**, display dimensions **128 × 64**, `refresh_rate_ms` from **10 to 1000**, and a type compatible with the selected engine. The profile is limited to **64 KiB**. It does **not** check the widget's own numbers: zero sizes or huge counts can crash or hang the helper. GxOled notices a helper that stops (it restarts it and, after three quick stops, returns to the clock and shows the helper's error line); a helper that stays alive but silent is not detected — see [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md). Start from the complete [Matrix JSON profile](go_animations/profiles/128x64/matrix.json) rather than inventing required nested fields.
+The validator expects **1 to 8 widgets** of the animation types above (the first one decides the engine; each has a `position` with `x`, `y`, `w`, `h` up to 512 px and a `z` order; `"style": {"background": -1}` makes a layer transparent), display dimensions **128 × 64** and `refresh_rate_ms` from **10 to 1000**. The profile is limited to **64 KiB**. Example of a layered profile: [`docs/WIDGETS.md`](docs/WIDGETS.md). It does **not** check the widgets' own numbers: zero sizes or huge counts can crash or hang the helper. GxOled notices a helper that stops (it restarts it and, after three quick stops, returns to the clock and shows the helper's error line); a helper that stays alive but silent is not detected — see [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md). Start from the complete [Matrix JSON profile](go_animations/profiles/128x64/matrix.json) rather than inventing required nested fields.
 
 Custom profiles are stored in `%APPDATA%\GxOled\profiles\custom\` on typical Windows installations. Only files whose name (with `.json`) has at most 120 characters, all from `A–Z a–z 0–9 . _ -`, and whose content passes the validator are listed; any other file in that folder is ignored without a message.
 
@@ -241,6 +245,35 @@ For direct USB permissions on Linux, review [`11-steelseries-arctis-nova.rules`]
 One collapsed block per version, newest first. The blocks are generated from [`CHANGELOG.md`](CHANGELOG.md) by `tools/sync_readme_changelog.py` — edit the changelog, not this section. The GitHub release pages only carry short headings.
 
 <!-- CHANGELOGS:START — generated from CHANGELOG.md by tools/sync_readme_changelog.py; do not edit by hand -->
+<details>
+<summary><b>v0.7.0</b> — Widgets page (Screen Mirror, Webcam Mirror), Audio Visualizer, Hacker Code, sample GIF, Start with Windows fix</summary>
+
+- **New: Widgets page.** An eighth page in the modern settings window (*Widgets* / *Eklentiler*, between *Media* and *About*) for everything that is neither a clock, an animation nor a GIF. It starts with two mirrors and keeps a place for the system monitors planned next (CPU, GPU, memory, network, disk I/O). A widget owns the OLED like a Go animation or a playing GIF: starting one stops the others, choosing a clock style, an animation or a GIF stops the widget, and the screensaver (idle) releases it. The tray has the same choice (*Widgets: Off / Clock, Screen Mirror, Webcam Mirror*).
+  - **Screen Mirror** is SteelClock's `screen_mirror` widget, unchanged, run by the embedded Go helper: it captures the primary display (or all displays side by side), scales it to 128 × 64 (*Fit*, *Fill*, *Stretch*) and converts it to black and white (*Floyd–Steinberg*, *Ordered*, *None*) at 10, 15 or 30 captures per second. GxOled builds the profile from these choices and hands it to the helper on its standard input; a change of setting restarts the mirror with the new profile.
+  - **Webcam Mirror** is new (GxOled's own code, `gxoled_app/src/webcam.rs`): it reads a webcam with Media Foundation (any format the camera delivers is converted to RGB32 by Windows), and each picture goes through the GIF Studio pipeline (fit / fill / stretch, auto levels, *Floyd–Steinberg*, *Atkinson*, *Ordered* or *Threshold*, mirror image) at 15 pictures per second. Camera 1, 2 or 3 in Windows' order. The camera is opened only while the widget runs (Windows shows its camera light) and is released when it stops, when another source takes the OLED, when the screen goes idle and when GxOled quits; nothing is stored or sent anywhere. No camera: one explanation, back to the clock. A camera that hangs cannot freeze the settings window (start and stop wait at most 1.5 s / 2 s).
+- **New: Audio Visualizer on the Media page** (on by default). SteelClock's `audio_visualizer` widget with SteelClock's own 128 × 64 profile, unchanged: 32 spectrum bars of the sound that plays (WASAPI loopback of the default output device, FFT, logarithmic scale, peak hold). It shows **while media plays** — the same trigger as *Show media metadata* (the Windows media session reports *playing*) — and the clock returns when playback stops. With *Show media metadata* also on, a new track first shows its title and artist for 5 seconds, then the visualizer. Without an output device the widget draws "NO AUDIO" instead of stopping. A visualizer that keeps failing is switched off until the next start, with one explanation, and title / artist are shown instead. Tray: *Audio visualizer while media plays*.
+- **New: Hacker Code animation.** SteelClock's `hacker_code` widget (procedurally generated C code typed on the screen, 5 × 7 font, blinking cursor) with SteelClock's 128 × 64 profile: in the Animations list (*Hacker Code — Default*), the tray (*Hacker Code*), the profile editor (Reset gives its template) and as a custom profile type.
+- **New: sample GIF in GIF Studio.** A 256 × 256, 72-frame "space cat" GIF comes with GxOled. When no GIF of yours is set, it is put in GIF Studio with the picture set to *Cover*; the previews play as before. On the **very first start**, and when GxOled starts again after **7 days or more** without running, the GIF (the sample or yours) plays on the OLED by itself — unless an animation or a widget was chosen, which is never overruled. Every other start keeps the screen as you left it. GxOled remembers when it last ran (refreshed every hour while it runs). The file is copied to `%APPDATA%\GxOled\samples\`.
+- **Fix — "Start with Windows" could not be switched off.** Several faults together:
+  - Clicks on the switch made while GxOled was still waiting for the base station (typically right after Windows started it at sign-in) were queued until the base station appeared, so the switch did not react — and several clicks were replayed later, which could switch the entry back on. The setting now changes at once, base station or not.
+  - GxOled looked only at the `Run` entry. An entry disabled in Task Manager (`…\Explorer\StartupApproved\Run`) was shown as "on", and switching it on again in GxOled changed nothing. The switch now shows what Windows will really do (the `Run` value exists **and** Task Manager allows it). Switching on removes Task Manager's "disabled" mark; switching off removes the `Run` value and that mark (and the upstream-branded app's entry, which earlier versions migrated back on every start when it could not be removed).
+  - Every change is read back from the registry and the switch shows the result, not the click; an error is shown in both windows (the settings window used to swallow it). Opening the settings window reads the state again, so a change made in Task Manager meanwhile is shown. A `REG_EXPAND_SZ` entry is read as "on".
+- **Changed: About.** The repository owner is now **Bocha-Boston** (About page, footer chip, classic window, GitHub button, links in the documentation and the social-preview picture).
+- **Go helper (renderer) rebuilt from its source.**
+  - The hard-coded switch of four effects is replaced by the upstream widget registry: every widget package registers its type; the helper looks a profile's types up there. Seven built-in names: `matrix`, `hyperspace`, `starwars`, `life`, `hacker`, `visualizer`, `screenmirror`.
+  - A profile may layer **up to 8 widgets** with position, z-order, clipping and transparent backgrounds (`style.background = -1`), as SteelClock composites them; widgets larger than 512 px or out of range are refused. A single widget of the first four effects takes exactly the path it took before, so their frames are unchanged.
+  - The types that read the screen or the sound run **only** under their own name (`screenmirror`, `visualizer`): an imported animation profile that lists `screen_mirror` or `audio_visualizer` is refused by GxOled's validator and again by the helper.
+  - New `--profile-stdin` (profile JSON on standard input, at most 64 KiB, like `--profile-file`).
+  - The helper never reaches the network: SteelClock's font code would download a TTF font for an unknown font name; that download is disabled (`internal/bitmap/font.go`, tested).
+  - Built reproducibly (`go_animations/build-windows.sh`, Go 1.24.7, `-trimpath -buildvcs=false -ldflags="-s -w -buildid="`). CI rebuilds it on Linux and on Windows and fails if the committed `gxoled-animations.exe` is not byte-identical to the build of the committed source; the release workflow checks the same before it builds GxOled. This closes the known issue "the embedded helper is a v0.6.1-era build, not provably identical to its source".
+  - New third-party Go modules (licences in `THIRD_PARTY_NOTICES.md`): go-ole and go-wca (MIT, Windows Core Audio), go-dsp (ISC, FFT), golang.org/x/image, x/sys and x/text (BSD-3-Clause).
+- **CI.** The *Go animation helper* job installs Go 1.24.7, checks `gofmt`, runs `go vet` for Linux and Windows and the tests, and checks the reproducible build. The Windows job rebuilds the helper on Windows (must be identical) and runs it: Hacker Code, Matrix and the visualizer must each produce exactly five 1024-byte frames on a machine without a sound device; the screen mirror is tried and reported. New Windows unit tests run the embedded helper and exercise the start-up entry on scratch registry keys (never the real ones).
+- **Under the hood:** `gxoled_app` has `sources` (one frame source at a time — Go helper or webcam — chosen from the settings by `sources::desired`, restarted when its settings change), `widgets` (settings, the screen-mirror profile, the webcam → GIF Studio mapping), `webcam` and `startup` (the registry code, moved out of `main.rs`); `go_bridge` decodes frames in one tested place (`decode_frame`, 128 × 64, row-major, MSB first — the helper's IPC format, not the device's HID packets). `gxoled_ui` has `Page::Widgets`, the ids of the new controls and six Lucide icons (webcam, audio-lines, activity, screen-share, memory-stick, network). New tests: renderer validation, layering, bit order and Hacker Code (Go); widget settings, the screen-mirror profile, the source choice, the welcome GIF, Task Manager's marks and the frame decoder (Rust); the UI renders all eight pages in every variant.
+- **Not done (the "extensible profile & plugin" brief):** third-party plugin packages that run new code without rebuilding GxOled, data providers (CPU / GPU / … monitors) and a profile / plugin manager are not part of this release; see `docs/WIDGETS.md`.
+- **Verification status (be precise):** Go: `gofmt`, `go vet` (Linux, Windows) and `go test ./...` pass on Linux; the Windows helper was cross-built twice with identical bytes. Rust: compiled and unit-tested on Linux (`gxoled_app` 39, `gxoled_draw` 26, `gxoled_lib` 2, `gxoled_studio` 58, `gxoled_ui` 9 + 39 interaction tests); the Windows code type-checked on Linux (`x86_64-pc-windows-gnu`, warnings denied); the Windows MSVC build, its tests (helper runs, registry tests) and the helper smoke test run in CI for the commit named in the release notes. The new pages were rendered and looked at (English and Turkish). **Not verified on a physical PC / base station:** the visualizer with real music, the screen mirror and the webcam on a real desktop and camera (including how long a camera takes to open), the welcome GIF on a first start, and the Start with Windows switch through a real sign-in.
+
+</details>
+
 <details>
 <summary><b>v0.6.2</b> — new logo and icons, GIFs and animations at their real speed, burn-in mode fix, deep bug audit</summary>
 

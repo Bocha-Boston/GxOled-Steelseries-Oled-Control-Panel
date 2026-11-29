@@ -34,7 +34,7 @@ impl Lang {
 /// Which window the `Ui` draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Surface {
-    /// The seven-page settings window.
+    /// The eight-page settings window.
     #[default]
     Settings,
     /// The profile (JSON) editor window.
@@ -50,12 +50,22 @@ pub enum Page {
     GifStudio,
     Display,
     Media,
+    /// Screen / webcam mirror and future system monitors (v0.7.0).
+    Widgets,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] =
-        [Page::General, Page::Clock, Page::Animations, Page::GifStudio, Page::Display, Page::Media, Page::About];
+    pub const ALL: [Page; 8] = [
+        Page::General,
+        Page::Clock,
+        Page::Animations,
+        Page::GifStudio,
+        Page::Display,
+        Page::Media,
+        Page::Widgets,
+        Page::About,
+    ];
 
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)

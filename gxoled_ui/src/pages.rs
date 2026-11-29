@@ -1,4 +1,4 @@
-//! The seven pages. Each page draws its left column and returns the y of its bottom edge;
+//! The eight pages. Each page draws its left column and returns the y of its bottom edge;
 //! the right column (live OLED etc.) is shared and drawn by `right_column`.
 
 use crate::{
@@ -80,6 +80,7 @@ pub fn build(c: &mut Ctx, l: &Layout) -> Built {
         Page::GifStudio => gif_studio(c, l, y0),
         Page::Display => display(c, l, y0),
         Page::Media => media(c, l, y0),
+        Page::Widgets => widgets(c, l, y0),
         Page::About => about_left(c, l, y0),
     };
     let right_bottom = right_column(c, l, page);
@@ -111,6 +112,10 @@ fn heading<'a>(c: &Ctx<'a>, page: Page) -> (&'a str, &'a str) {
         Page::Media => (
             c.t("Media", "Medya"),
             c.t("Show what is playing on the OLED", "Çalan müziği OLED'de gösterin"),
+        ),
+        Page::Widgets => (
+            c.t("Widgets", "Eklentiler"),
+            c.t("Mirror your screen or webcam on the OLED", "Ekranınızı veya webcam'inizi OLED'e yansıtın"),
         ),
         Page::About => (
             c.t("About", "Hakkında"),
@@ -160,11 +165,15 @@ fn setup_card(c: &mut Ctx, x: f32, y: f32, w: f32) -> Rect {
         &[(ids::TIME_OFF, c.t("Off", "Kapalı")), (ids::TIME_24, c.t("24-hour", "24 saat")), (ids::TIME_12, c.t("12-hour", "12 saat"))],
     )
     .unwrap_or("—");
-    let anim = c
-        .m
-        .profile_running
-        .and_then(|i| c.m.profiles.get(i).cloned())
-        .unwrap_or_else(|| c.t("None (clock)", "Yok (saat)").to_owned());
+    let anim = if c.checked(ids::WIDGET_SCREEN_ON) {
+        c.t("Screen Mirror", "Ekran yansıtma").to_owned()
+    } else if c.checked(ids::WIDGET_WEBCAM_ON) {
+        c.t("Webcam Mirror", "Webcam yansıtma").to_owned()
+    } else {
+        c.m.profile_running
+            .and_then(|i| c.m.profiles.get(i).cloned())
+            .unwrap_or_else(|| c.t("None (clock)", "Yok (saat)").to_owned())
+    };
     let bright = match c.m.brightness {
         Some(v) => format!("{}%", v as u32 * 10),
         None => c.t("Device default", "Cihaz varsayılanı").to_owned(),
@@ -906,11 +915,24 @@ fn media(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let p = c.p;
     let t = Rect::new(l.lx, y, l.lw, 73.0);
     c.toggle_card(t, ids::MEDIA, "music", Tone::Violet, c.t("Show media metadata", "Medya bilgilerini göster"), c.t("Title and artist while music plays", "Müzik çalarken başlık ve sanatçı"));
-    let y2 = t.bottom() + GAP;
+    let v = Rect::new(l.lx, t.bottom() + GAP, l.lw, 73.0);
+    c.toggle_card(
+        v,
+        ids::VISUALIZER,
+        "audio-lines",
+        Tone::Orange,
+        c.t("Audio Visualizer", "Ses görselleştirici"),
+        c.t("Spectrum of the sound while music plays", "Müzik çalarken sesin spektrumu"),
+    );
+    let y2 = v.bottom() + GAP;
     let items = [
         c.t("Media replaces the clock while music is playing.", "Müzik çalarken medya ekranı saatin yerine geçer."),
+        c.t(
+            "With the visualizer on, the OLED shows the spectrum of what you hear; with both on, a new track shows its title and artist for 5 seconds first.",
+            "Görselleştirici açıkken OLED duyduğunuz sesin spektrumunu gösterir; ikisi de açıksa yeni parçanın başlığı ve sanatçısı önce 5 saniye görünür.",
+        ),
         c.t("The clock returns when playback stops.", "Oynatma bittiğinde saat geri döner."),
-        c.t("Animations and GIFs stay exclusive and are never interrupted.", "Animasyonlar ve GIF'ler ayrı çalışır, kesilmez."),
+        c.t("Animations, GIFs and widgets stay exclusive and are never interrupted.", "Animasyonlar, GIF'ler ve eklentiler ayrı çalışır, kesilmez."),
     ];
     let text_w = l.lw - 48.0 - 34.0;
     let heights: Vec<f32> = items.iter().map(|s| c.paragraph_height(text_w, s, 15.0).max(24.0)).collect();
@@ -925,6 +947,173 @@ fn media(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     card.bottom()
 }
 
+// ───────────────────────── Widgets ─────────────────────────
+
+/// Start / stop button and "Running" pill of a widget card; returns the y below the button.
+fn widget_controls(c: &mut Ctx, card: Rect, x: f32, y: f32, w: f32, toggle: u32, running: bool) -> f32 {
+    if running {
+        let p = c.p;
+        let label = c.t("Running", "Çalışıyor");
+        let pw = c.eng.text_width(label, 13.0, 600, 0.0) + 22.0;
+        let pill = Rect::new(card.right() - 24.0 - pw, card.y + 29.0, pw, 24.0);
+        c.sc.rect(pill, 8.0, p.green_bg);
+        c.sc.text_mid(pill.cx(), pill.cy(), label, &Text::new(13.0, 600, p.green).mid());
+    }
+    let (label, kind, icon) = if running {
+        (c.t("Stop / Clock", "Durdur / Saat"), ButtonKind::Secondary, "circle-stop")
+    } else {
+        (c.t("Start on the OLED", "OLED'de başlat"), ButtonKind::Primary, "circle-play")
+    };
+    c.button(Rect::new(x, y, w.min(320.0), 44.0), toggle, label, kind, Some(icon));
+    y + 44.0 + 22.0
+}
+
+fn widget_card_height(desc_h: f32, groups: &[&ChipGroup]) -> f32 {
+    79.0 + desc_h + 16.0 + 44.0 + 22.0 + groups.iter().map(|g| g.height()).sum::<f32>() + 8.0
+}
+
+fn widgets(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
+    let text_w = l.lw - 48.0;
+    let x = l.lx + 24.0;
+    let muted = c.p.text_muted;
+    let s = |c: &Ctx, en: &str, tr: &str| c.t(en, tr).to_owned();
+
+    // ── Screen Mirror (SteelClock's screen_mirror widget) ──
+    let running = c.checked(ids::WIDGET_SCREEN_ON);
+    let desc = c.t(
+        "Shows your screen on the OLED, scaled to 128×64 and converted to black and white. From SteelClock (screen_mirror).",
+        "Ekranınızı 128×64'e ölçekleyip siyah-beyaza çevirerek OLED'de gösterir. SteelClock'tan (screen_mirror).",
+    );
+    let desc_h = c.paragraph_height(text_w, desc, 14.0);
+    let scale = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::SCREEN_SCALE_BASE, s(c, "Fit", "Sığdır"), Some("maximize-2")),
+            (ids::SCREEN_SCALE_BASE + 1, s(c, "Fill", "Doldur"), Some("crop")),
+            (ids::SCREEN_SCALE_BASE + 2, s(c, "Stretch", "Uzat"), Some("move")),
+        ],
+        3,
+    );
+    let dither = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::SCREEN_DITHER_BASE, "Floyd–Steinberg".to_owned(), None),
+            (ids::SCREEN_DITHER_BASE + 1, s(c, "Ordered", "Düzenli"), None),
+            (ids::SCREEN_DITHER_BASE + 2, s(c, "None", "Yok"), None),
+        ],
+        3,
+    );
+    let display = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::SCREEN_DISPLAY_PRIMARY, s(c, "Primary display", "Ana ekran"), Some("monitor")),
+            (ids::SCREEN_DISPLAY_ALL, s(c, "All displays", "Tüm ekranlar"), Some("layout-grid")),
+        ],
+        2,
+    );
+    let fps = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::SCREEN_FPS_BASE, "10 fps".to_owned(), None),
+            (ids::SCREEN_FPS_BASE + 1, "15 fps".to_owned(), None),
+            (ids::SCREEN_FPS_BASE + 2, "30 fps".to_owned(), None),
+        ],
+        3,
+    );
+    let card = Rect::new(l.lx, y, l.lw, widget_card_height(desc_h, &[&scale, &dither, &display, &fps]));
+    let by = c.card(card, "screen-share", Tone::Blue, c.t("Screen Mirror", "Ekran yansıtma"));
+    let after = c.paragraph(x, by - 4.0, text_w, desc, 14.0, muted);
+    let mut gy = widget_controls(c, card, x, after + 16.0, text_w, ids::WIDGET_SCREEN, running);
+    gy = scale.draw(c, x, gy, c.t("Scale", "Ölçek"));
+    gy = dither.draw(c, x, gy, c.t("Dither", "Dither"));
+    gy = display.draw(c, x, gy, c.t("Display", "Ekran"));
+    fps.draw(c, x, gy, c.t("Frame rate", "Kare hızı"));
+    let mut bottom = card.bottom() + GAP;
+
+    // ── Webcam Mirror (GxOled) ──
+    let running = c.checked(ids::WIDGET_WEBCAM_ON);
+    let desc = c.t(
+        "Shows your webcam on the OLED. The camera is used only while this runs; nothing is recorded or sent anywhere.",
+        "Webcam görüntünüzü OLED'de gösterir. Kamera yalnızca bu çalışırken kullanılır; hiçbir şey kaydedilmez veya gönderilmez.",
+    );
+    let desc_h = c.paragraph_height(text_w, desc, 14.0);
+    let wscale = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::WEBCAM_SCALE_BASE, s(c, "Fit", "Sığdır"), Some("maximize-2")),
+            (ids::WEBCAM_SCALE_BASE + 1, s(c, "Fill", "Doldur"), Some("crop")),
+            (ids::WEBCAM_SCALE_BASE + 2, s(c, "Stretch", "Uzat"), Some("move")),
+        ],
+        3,
+    );
+    let wdither = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::WEBCAM_DITHER_BASE, "Floyd–Steinberg".to_owned(), None),
+            (ids::WEBCAM_DITHER_BASE + 1, "Atkinson".to_owned(), None),
+            (ids::WEBCAM_DITHER_BASE + 2, s(c, "Ordered", "Düzenli"), None),
+            (ids::WEBCAM_DITHER_BASE + 3, s(c, "Threshold", "Eşik"), None),
+        ],
+        4,
+    );
+    let options = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::WEBCAM_MIRROR, s(c, "Mirror image", "Ayna görüntüsü"), Some("flip-horizontal-2")),
+            (ids::WEBCAM_AUTO_LEVELS, s(c, "Auto levels", "Otomatik seviye"), Some("wand-sparkles")),
+        ],
+        2,
+    );
+    let camera = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::WEBCAM_CAMERA_BASE, s(c, "Camera 1", "Kamera 1"), Some("webcam")),
+            (ids::WEBCAM_CAMERA_BASE + 1, s(c, "Camera 2", "Kamera 2"), Some("webcam")),
+            (ids::WEBCAM_CAMERA_BASE + 2, s(c, "Camera 3", "Kamera 3"), Some("webcam")),
+        ],
+        3,
+    );
+    let card = Rect::new(l.lx, bottom, l.lw, widget_card_height(desc_h, &[&wscale, &wdither, &options, &camera]));
+    let by = c.card(card, "webcam", Tone::Violet, c.t("Webcam Mirror", "Webcam yansıtma"));
+    let after = c.paragraph(x, by - 4.0, text_w, desc, 14.0, muted);
+    let mut gy = widget_controls(c, card, x, after + 16.0, text_w, ids::WIDGET_WEBCAM, running);
+    gy = wscale.draw(c, x, gy, c.t("Scale", "Ölçek"));
+    gy = wdither.draw(c, x, gy, c.t("Dither", "Dither"));
+    gy = options.draw(c, x, gy, c.t("Picture", "Görüntü"));
+    camera.draw(c, x, gy, c.t("Camera", "Kamera"));
+    bottom = card.bottom() + GAP;
+
+    // ── What comes next ──
+    let note = c.t(
+        "This page is the home of everything that does not fit elsewhere. System monitors are planned next: CPU, GPU, memory, network and disk I/O.",
+        "Bu sayfa başka bir yere sığmayan her şeyin yeri. Sıradaki planlananlar sistem monitörleri: CPU, GPU, bellek, ağ ve disk G/Ç.",
+    );
+    let note_h = c.paragraph_height(text_w, note, 14.0);
+    let card = Rect::new(l.lx, bottom, l.lw, 79.0 + note_h + 18.0 + 30.0 + 24.0);
+    let by = c.card(card, "activity", Tone::Green, c.t("Coming next", "Sırada"));
+    let after = c.paragraph(x, by - 4.0, text_w, note, 14.0, muted);
+    let mut ix = x;
+    let iy = after + 18.0;
+    for (icon, label) in [("cpu", "CPU"), ("gauge", "GPU"), ("memory-stick", c.t("Memory", "Bellek")), ("network", c.t("Network", "Ağ")), ("hard-drive", "Disk I/O")] {
+        let dim = c.p.text_dim;
+        c.sc.icon(icon, ix, iy + 2.0, 18.0, dim, 2.0);
+        c.sc.text_mid(ix + 26.0, iy + 11.0, label, &Text::new(14.0, 500, dim));
+        ix += 26.0 + c.eng.text_width(label, 14.0, 500, 0.0) + 22.0;
+        if ix > x + text_w - 80.0 {
+            break;
+        }
+    }
+    card.bottom()
+}
+
 // ───────────────────────── About ─────────────────────────
 
 fn about_left(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
@@ -934,7 +1123,7 @@ fn about_left(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let stack = hw < 230.0;
     let card = Rect::new(l.lx, y, l.lw, 79.0 + 24.0 + if stack { 44.0 * 2.0 + 12.0 } else { 44.0 } + 24.0);
     let by = c.card(card, "info", Tone::Orange, "GxOled Advanced");
-    c.sc.text_mid(l.lx + 24.0, by + 2.0, &format!("{} · MehmetNY", c.m.version), &Text::new(15.0, 500, p.text_dim));
+    c.sc.text_mid(l.lx + 24.0, by + 2.0, &format!("{} · Bocha-Boston", c.m.version), &Text::new(15.0, 500, p.text_dim));
     let bt = by + 24.0;
     let (b1, b2) = if stack {
         (Rect::new(l.lx + 24.0, bt, text_w, 44.0), Rect::new(l.lx + 24.0, bt + 56.0, text_w, 44.0))

@@ -12,6 +12,13 @@ mod modern_ui;
 mod settings_ui;
 #[cfg(target_os = "windows")]
 mod go_bridge;
+mod startup;
+// Widgets page (v0.7.0): screen and webcam mirror.
+mod widgets;
+#[cfg(target_os = "windows")]
+mod webcam;
+#[cfg(target_os = "windows")]
+mod sources;
 
 use chrono::{DateTime, Local, TimeDelta, Timelike};
 use gxoled_draw::{ClockStyle as DrawClockStyle, DrawDevice, DrawEvent, DrawLayer, LayerId, ShiftMode, TextRenderer, bitmap_from_memory};
@@ -31,6 +38,9 @@ use std::{
 };
 
 const NOTIF_DUR: Duration = Duration::from_secs(5);
+/// How long the title and artist of a new track stay up before the audio visualizer shows (both enabled).
+#[cfg(target_os = "windows")]
+const MEDIA_BANNER: Duration = Duration::from_secs(5);
 
 /// Times (ms) the base station's own volume screen can stay up after the knob stops moving,
 /// before GxOled takes the OLED back. The first entry that equals the default is the factory value.
@@ -122,13 +132,14 @@ fn display_version() -> &'static str {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-enum GoAnimation { Matrix, Hyperspace, StarWars, GameOfLife }
+enum GoAnimation { Matrix, Hyperspace, StarWars, GameOfLife, HackerCode }
 impl GoAnimation {
     #[cfg(target_os = "windows")]
     fn arg(self) -> &'static str {
         match self {
             Self::Matrix => "matrix", Self::Hyperspace => "hyperspace",
             Self::StarWars => "starwars", Self::GameOfLife => "life",
+            Self::HackerCode => "hacker",
         }
     }
 }
@@ -217,6 +228,14 @@ struct Config {
     // How long the base station's own volume screen stays up after the knob stops (ms; one of
     // `VOLUME_OSD_HOLD_CHOICES_MS`).
     volume_osd_hold_ms: u32,
+    // v0.7.0: spectrum of the sound that plays, shown while media plays (Media page).
+    audio_visualizer: bool,
+    // v0.7.0: the widget that owns the OLED (Widgets page); `None` = none runs.
+    widget: Option<widgets::WidgetKind>,
+    screen_mirror: widgets::ScreenMirrorSettings,
+    webcam_mirror: widgets::WebcamSettings,
+    // v0.7.0: when GxOled last ran (Unix seconds, refreshed hourly). After a long break the GIF plays again.
+    last_seen: Option<i64>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -246,6 +265,11 @@ impl Default for Config {
             animation_playing: false,
             animation_settings: gxoled_studio::Settings::default(),
             volume_osd_hold_ms: DEFAULT_VOLUME_OSD_HOLD_MS,
+            audio_visualizer: true,
+            widget: None,
+            screen_mirror: widgets::ScreenMirrorSettings::default(),
+            webcam_mirror: widgets::WebcamSettings::default(),
+            last_seen: None,
         }
     }
 }
@@ -282,6 +306,14 @@ impl Config {
         }
         conf.volume_osd_hold_ms = normalize_volume_osd_hold_ms(conf.volume_osd_hold_ms);
         conf.animation_settings = conf.animation_settings.clamped();
+        conf.screen_mirror = conf.screen_mirror.clamped();
+        conf.webcam_mirror = conf.webcam_mirror.clamped();
+        // One owner of the OLED: a widget wins over a Go animation and a GIF left in a hand-edited file.
+        if conf.widget.is_some() {
+            conf.go_animation = None;
+            conf.go_profile_filename = None;
+            conf.animation_playing = false;
+        }
         // Old versions stored ClockAndMedia. Migrate that broken layout to the
         // exclusive media screen while keeping the legacy enum variant readable.
         conf.media_mode = MediaMode::MediaOnly;
@@ -318,6 +350,12 @@ impl Config {
             let _ = std::fs::remove_file(&temp_path);
         }
         result
+    }
+
+    /// No settings file yet (neither GxOled's nor the upstream-branded app's): GxOled has never run here.
+    fn is_first_launch() -> bool {
+        let exists = |p: anyhow::Result<PathBuf>| p.map(|p| p.exists()).unwrap_or(true);
+        !exists(Self::path()) && !exists(Self::legacy_path())
     }
 
     pub fn load() -> Config {
@@ -363,245 +401,86 @@ impl Config {
     }
 }
 
+/// Switch "Start with Windows" and show what Windows reports afterwards (tray check and settings windows).
 #[cfg(target_os = "windows")]
-const STARTUP_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-#[cfg(target_os = "windows")]
-const STARTUP_REG_NAME: &str = "GxOled";
-#[cfg(target_os = "windows")]
-const LEGACY_STARTUP_REG_NAME: &str = "ggoled_app";
-
-#[cfg(target_os = "windows")]
-fn registry_startup_value_exists(value_label: &str) -> anyhow::Result<bool> {
-    Ok(registry_startup_value(value_label)?.is_some())
-}
-
-/// The command stored under the startup key for `value_label`; `None` when there is no (usable) text value.
-#[cfg(target_os = "windows")]
-fn registry_startup_value(value_label: &str) -> anyhow::Result<Option<String>> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_SZ,
-    };
-
-    let subkey: Vec<u16> = std::ffi::OsStr::new(STARTUP_REG_PATH)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let value_name: Vec<u16> = std::ffi::OsStr::new(value_label)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    let mut key = std::ptr::null_mut();
-    let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut key) };
-    if status == 2 {
-        return Ok(None);
-    }
-    if status != 0 {
-        anyhow::bail!("Could not read Windows startup setting (error {})", status);
-    }
-
-    let mut value_type = 0u32;
-    let mut byte_len = 0u32;
-    let status = unsafe {
-        RegQueryValueExW(
-            key,
-            value_name.as_ptr(),
-            std::ptr::null(),
-            &mut value_type,
-            std::ptr::null_mut(),
-            &mut byte_len,
-        )
-    };
-    if status == 2 {
-        unsafe { RegCloseKey(key) };
-        return Ok(None);
-    }
-    if status != 0 || value_type != REG_SZ {
-        unsafe { RegCloseKey(key) };
-        return Ok(None);
-    }
-
-    // Registry data is untrusted input. Bound the allocation and reject malformed UTF-16 sizes.
-    if byte_len > 64 * 1024 || byte_len % 2 != 0 {
-        unsafe { RegCloseKey(key) };
-        return Ok(None);
-    }
-
-    let mut buffer = vec![0u8; byte_len as usize];
-    let status = unsafe {
-        RegQueryValueExW(
-            key,
-            value_name.as_ptr(),
-            std::ptr::null(),
-            &mut value_type,
-            buffer.as_mut_ptr(),
-            &mut byte_len,
-        )
-    };
-    unsafe { RegCloseKey(key) };
-    if status != 0 || byte_len as usize > buffer.len() || byte_len % 2 != 0 {
-        return Ok(None);
-    }
-
-    let value = String::from_utf16_lossy(
-        &buffer[..byte_len as usize]
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-            .collect::<Vec<_>>(),
-    );
-    let value = value.trim_matches('\0').trim();
-    Ok((!value.is_empty()).then(|| value.to_owned()))
-}
-
-#[cfg(target_os = "windows")]
-fn windows_startup_enabled() -> anyhow::Result<bool> {
-    registry_startup_value_exists(STARTUP_REG_NAME)
-}
-
-#[cfg(target_os = "windows")]
-fn remove_legacy_startup_value() -> anyhow::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_SET_VALUE,
-    };
-
-    let subkey: Vec<u16> = std::ffi::OsStr::new(STARTUP_REG_PATH)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let value_name: Vec<u16> = std::ffi::OsStr::new(LEGACY_STARTUP_REG_NAME)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let mut key = std::ptr::null_mut();
-    let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_SET_VALUE, &mut key) };
-    if status == 2 {
-        return Ok(());
-    }
-    if status != 0 {
-        anyhow::bail!("Could not open Windows startup key for migration (error {})", status);
-    }
-    let status = unsafe { RegDeleteValueW(key, value_name.as_ptr()) };
-    unsafe { RegCloseKey(key) };
-    if status != 0 && status != 2 {
-        anyhow::bail!("Could not remove legacy startup entry (error {})", status);
-    }
-    Ok(())
-}
-
-/// The program a startup command launches: the quoted path at its start, or an unquoted path up to ".exe".
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn startup_command_target(command: &str) -> Option<PathBuf> {
-    let command = command.trim_matches('\0').trim();
-    if let Some(rest) = command.strip_prefix('"') {
-        let path = &rest[..rest.find('"')?];
-        return (!path.is_empty()).then(|| PathBuf::from(path));
-    }
-    let end = command.to_ascii_lowercase().find(".exe")? + ".exe".len();
-    Some(PathBuf::from(&command[..end]))
-}
-
-#[cfg(target_os = "windows")]
-fn migrate_legacy_windows_startup() -> anyhow::Result<bool> {
-    let current = registry_startup_value(STARTUP_REG_NAME)?;
-    let current_enabled = current.is_some();
-    let legacy_enabled = registry_startup_value_exists(LEGACY_STARTUP_REG_NAME)?;
-    if legacy_enabled {
-        // Preserve the user's previous startup preference but point it to the new executable.
-        if !current_enabled {
-            set_windows_startup(true)?;
-        }
-        remove_legacy_startup_value()?;
-    }
-    // An entry that still points at a copy which was moved or deleted (an update unpacked somewhere else) would
-    // show the checkbox as "on" while nothing starts at sign-in. Point it at this copy. An entry whose program
-    // still exists - another copy kept on purpose - is left alone.
-    if let Some(command) = &current {
-        if startup_command_target(command).is_some_and(|target| !target.exists()) {
-            if let Err(error) = set_windows_startup(true) {
-                eprintln!("Could not repair the Windows startup entry: {error}");
-            }
+fn change_startup(config: &mut Config, wanted: bool, check: *mut sdl::SDL_TrayEntry) {
+    match startup::set(wanted) {
+        Ok(now) => config.startup = now,
+        Err(error) => {
+            config.startup = startup::enabled().unwrap_or(config.startup);
+            MessageDialog::new()
+                .set_level(MessageLevel::Error)
+                .set_title("GxOled")
+                .set_description(&format!(
+                    "{}\n\n{error}",
+                    say(config, "Could not change the Windows startup setting.", "Windows başlangıç ayarı değiştirilemedi.")
+                ))
+                .show();
         }
     }
-    Ok(current_enabled || legacy_enabled)
+    unsafe { sdl::SDL_SetTrayEntryChecked(check, config.startup) };
 }
 
+/// Read the startup state again (it can change outside GxOled, in Task Manager). `true` if it changed.
 #[cfg(target_os = "windows")]
-fn set_windows_startup(enabled: bool) -> anyhow::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY_CURRENT_USER,
-        KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
-    };
-
-    let subkey: Vec<u16> = std::ffi::OsStr::new(STARTUP_REG_PATH)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let value_name: Vec<u16> = std::ffi::OsStr::new(STARTUP_REG_NAME)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    let exe = std::env::current_exe()?;
-    // Keep the Windows path in native UTF-16; a lossy UTF-8 conversion could corrupt
-    // startup registration for an executable in a path containing unusual Unicode.
-    let mut command_wide = Vec::new();
-    command_wide.push(u16::from(b'"'));
-    command_wide.extend(exe.as_os_str().encode_wide());
-    command_wide.push(u16::from(b'"'));
-    command_wide.push(0);
-    // REG_SZ stores UTF-16LE. Build its byte representation without a raw-pointer slice.
-    let command_bytes: Vec<u8> = command_wide
-        .iter()
-        .flat_map(|unit| unit.to_le_bytes())
-        .collect();
-
-    let mut key = std::ptr::null_mut();
-    let status = unsafe {
-        RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            0,
-            std::ptr::null(),
-            REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE,
-            std::ptr::null(),
-            &mut key,
-            std::ptr::null_mut(),
-        )
-    };
-    if status != 0 {
-        anyhow::bail!("Could not open Windows startup registry key (error {})", status);
-    }
-
-    let result = (|| -> anyhow::Result<()> {
-        if enabled {
-            let status = unsafe {
-                RegSetValueExW(
-                    key,
-                    value_name.as_ptr(),
-                    0,
-                    REG_SZ,
-                    command_bytes.as_ptr(),
-                    command_bytes.len() as u32,
-                )
-            };
-            if status != 0 {
-                anyhow::bail!("Could not enable Windows startup (error {})", status);
-            }
-        } else {
-            let status = unsafe { RegDeleteValueW(key, value_name.as_ptr()) };
-            if status != 0 && status != 2 {
-                anyhow::bail!("Could not disable Windows startup (error {})", status);
-            }
+fn refresh_startup(config: &mut Config, check: *mut sdl::SDL_TrayEntry) -> bool {
+    match startup::enabled() {
+        Ok(now) if now != config.startup => {
+            config.startup = now;
+            unsafe { sdl::SDL_SetTrayEntryChecked(check, now) };
+            true
         }
-        Ok(())
-    })();
+        _ => false,
+    }
+}
 
-    unsafe { RegCloseKey(key) };
-    result
+/// The sample GIF that comes with GxOled (GIF Studio's "space cat").
+const SAMPLE_GIF: &[u8] = include_bytes!("../assets/sample-space-cat.gif");
+const SAMPLE_GIF_NAME: &str = "GxOled sample - space cat.gif";
+/// After this long without GxOled running, the GIF plays again on its own (as on the very first start).
+const LONG_BREAK_SECS: i64 = 7 * 24 * 60 * 60;
+
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Copy the sample GIF next to the settings (once) and return its path.
+fn install_sample_gif() -> Option<PathBuf> {
+    let dir = directories::BaseDirs::new()?.config_dir().join("GxOled").join("samples");
+    install_sample_gif_in(&dir)
+}
+
+fn install_sample_gif_in(dir: &Path) -> Option<PathBuf> {
+    let path = dir.join(SAMPLE_GIF_NAME);
+    if std::fs::metadata(&path).map(|m| m.len() as usize != SAMPLE_GIF.len()).unwrap_or(true) {
+        std::fs::create_dir_all(dir).ok()?;
+        std::fs::write(&path, SAMPLE_GIF).ok()?;
+    }
+    Some(path)
+}
+
+/// GIF Studio's sample and the welcome playback (v0.7.0).
+/// * Without a GIF of the user's, the sample GIF is put in GIF Studio, with the picture set to "Cover".
+/// * On the very first start, and after `LONG_BREAK_SECS` without GxOled, the GIF plays on the OLED by itself -
+///   unless an animation or a widget was chosen, which is never overruled.
+/// * `last_seen` remembers when GxOled last ran (refreshed hourly while it runs).
+fn welcome_gif(config: &mut Config, first_launch: bool, now: i64) {
+    welcome_gif_with(config, first_launch, now, install_sample_gif);
+    save_config(config);
+}
+
+fn welcome_gif_with(config: &mut Config, first_launch: bool, now: i64, install: impl FnOnce() -> Option<PathBuf>) {
+    let long_break = config.last_seen.is_some_and(|seen| now - seen >= LONG_BREAK_SECS);
+    if config.animation_path.is_none() {
+        if let Some(path) = install() {
+            config.animation_path = Some(path);
+            config.animation_settings = gxoled_studio::Settings { fit: gxoled_studio::Fit::Cover, ..gxoled_studio::Settings::default() };
+        }
+    }
+    if (first_launch || long_break) && config.go_animation.is_none() && config.widget.is_none() && config.animation_path.is_some() {
+        config.animation_playing = true;
+    }
+    config.last_seen = Some(now);
 }
 
 fn save_config(config: &Config) {
@@ -1408,6 +1287,18 @@ enum MenuEvent {
     ToggleStartup,
     GifSelected(PathBuf),
     ToggleAnimation,
+    /// Media page / tray: the audio visualizer on or off.
+    #[cfg(target_os = "windows")]
+    ToggleVisualizer,
+    /// Tray: run a widget (`None` = stop it, back to the clock).
+    #[cfg(target_os = "windows")]
+    SetWidget(Option<widgets::WidgetKind>),
+    /// Widgets page: start the widget, or stop it when it runs.
+    #[cfg(target_os = "windows")]
+    ToggleWidget(widgets::WidgetKind),
+    /// Widgets page: a chip or toggle of the widget settings (`gxoled_ui::ids::is_widget_setting`).
+    #[cfg(target_os = "windows")]
+    WidgetSetting(u32),
     Quit,
 }
 
@@ -1539,13 +1430,14 @@ fn main() {
     }
 
     // Initial loading
+    let first_launch = Config::is_first_launch();
     let mut config = Config::load();
+    welcome_gif(&mut config, first_launch, unix_now());
     #[cfg(target_os = "windows")]
     {
-        // The Registry is the source of truth for the Windows startup checkbox.
-        // We intentionally don't auto-enable it here; we only mirror its current state.
-        config.startup = migrate_legacy_windows_startup()
-            .unwrap_or_else(|_| windows_startup_enabled().unwrap_or(config.startup));
+        // The Registry (Run value + Task Manager's StartupApproved mark) is the source of truth for the switch.
+        // It is never switched on here; an old entry is only migrated or repointed (see `startup::prepare`).
+        config.startup = startup::prepare().unwrap_or_else(|_| startup::enabled().unwrap_or(config.startup));
     }
     #[cfg(target_os = "windows")]
     {
@@ -1583,7 +1475,7 @@ fn main() {
     }
     // Retain the GIF path but load frames only when playback is active. A stopped
     // animation must not hold thousands of decoded frames in RAM.
-    if config.go_animation.is_some() { config.animation_playing = false; }
+    if config.go_animation.is_some() || config.widget.is_some() { config.animation_playing = false; }
     let mut studio_slot = StudioSlot::new();
     let mut animation_frames: Option<Vec<gxoled_draw::Frame>> = if config.animation_playing {
         studio_slot.get(&config, SCREEN_DIMS).map(studio_frames)
@@ -1656,6 +1548,17 @@ fn main() {
             sdl::SDL_SetTrayEntryEnabled(tm_media_check, false);
         }
     }
+    // The setting is kept when the media information is unavailable; the visualizer then simply never shows.
+    #[cfg(target_os = "windows")]
+    let tm_visualizer_check = {
+        let entry = menu_check(menu, c"Audio visualizer while media plays", config.audio_visualizer);
+        if os.supports_media() {
+            bind_menu_event(entry, &menu_tx, MenuEvent::ToggleVisualizer);
+        } else {
+            unsafe { sdl::SDL_SetTrayEntryEnabled(entry, false) };
+        }
+        entry
+    };
 
     let tm_status_notify = RadioMenu::new(
         menu,
@@ -1779,10 +1682,24 @@ fn main() {
             (c"Hyperspace", Some(GoAnimation::Hyperspace)),
             (c"Star Wars Intro", Some(GoAnimation::StarWars)),
             (c"Game of Life", Some(GoAnimation::GameOfLife)),
+            (c"Hacker Code", Some(GoAnimation::HackerCode)),
         ],
         config.go_animation,
         &menu_tx,
         MenuEvent::SetGoAnimation,
+    );
+    #[cfg(target_os = "windows")]
+    let tm_widget_radio = RadioMenu::new(
+        menu,
+        c"Widgets",
+        &[
+            (c"Off / Clock", None),
+            (c"Screen Mirror", Some(widgets::WidgetKind::ScreenMirror)),
+            (c"Webcam Mirror", Some(widgets::WidgetKind::WebcamMirror)),
+        ],
+        config.widget,
+        &menu_tx,
+        MenuEvent::SetWidget,
     );
     #[cfg(target_os = "windows")]
     let tm_open_settings = {
@@ -1854,6 +1771,13 @@ fn main() {
             ConfigTimeMode::H12=>set(*e,"12-hour (AM/PM)","12 saat (ÖÖ/ÖS)"),
         }}
         set(tm_media_check,"Show media (replaces the clock)","Medyayı göster (saatin yerine geçer)");
+        set(tm_visualizer_check,"Audio visualizer while media plays","Medya çalarken ses görselleştirici");
+        set(tm_widget_radio.title,"Widgets","Eklentiler");
+        for (e,value) in &tm_widget_radio.entries {match value {
+            None=>set(*e,"Off / Clock","Kapalı / Saat"),
+            Some(widgets::WidgetKind::ScreenMirror)=>set(*e,"Screen Mirror","Ekran yansıtma"),
+            Some(widgets::WidgetKind::WebcamMirror)=>set(*e,"Webcam Mirror","Webcam yansıtma"),
+        }}
         set(tm_status_notify.title,"Connection status icon","Bağlantı durumu simgesi");
         for (e,value) in &tm_status_notify.entries {match value {
             StatusNotifyMode::Off=>set(*e,"Off","Kapalı"),
@@ -1966,8 +1890,20 @@ fn main() {
     let mut animation_layer: Option<LayerId> = None;
     // A GIF was playing when the screen went idle (blank); it is started again when the user returns.
     let mut gif_resume_after_idle = false;
+    // The running frame source (Go helper or webcam) and what it was started for (see `sources`).
     #[cfg(target_os = "windows")]
-    let mut go_runner: Option<go_bridge::Runner> = None;
+    let mut go_runner: Option<(sources::Source, sources::Feed)> = None;
+    // Audio visualizer (Media page): media is playing and the visualizer should show it; refreshed once a second.
+    #[cfg(target_os = "windows")]
+    let mut visualizer_wanted = false;
+    // Title and artist of a new track are shown for a few seconds before the visualizer takes over.
+    #[cfg(target_os = "windows")]
+    let mut media_banner_until: Option<Instant> = None;
+    // The visualizer kept failing: left off until GxOled restarts (title / artist are shown instead).
+    #[cfg(target_os = "windows")]
+    let mut visualizer_failed = false;
+    #[cfg(target_os = "windows")]
+    let mut last_track: Option<(String, String)> = None;
     #[cfg(target_os = "windows")]
     let mut go_layer: Option<LayerId> = None;
     #[cfg(target_os = "windows")]
@@ -2027,7 +1963,24 @@ fn main() {
                     return;
                 }
                 #[cfg(target_os = "windows")]
-                MenuEvent::OpenSettings => settings_ui::open(),
+                MenuEvent::OpenSettings => {
+                    refresh_startup(&mut config, tm_startup_check);
+                    settings_ui::open();
+                }
+                // Needs no base station: handled now. (Queued, several clicks used to be replayed once the base
+                // station appeared, which could switch the setting back on.)
+                #[cfg(target_os = "windows")]
+                MenuEvent::ToggleStartupFromWindow => {
+                    let wanted = !config.startup;
+                    change_startup(&mut config, wanted, tm_startup_check);
+                    save_config(&config);
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::ToggleStartup => {
+                    let wanted = unsafe { sdl::SDL_GetTrayEntryChecked(tm_startup_check) };
+                    change_startup(&mut config, wanted, tm_startup_check);
+                    save_config(&config);
+                }
                 #[cfg(target_os = "windows")]
                 MenuEvent::SetUiMode(mode) => {
                     config.ui_mode=mode;
@@ -2059,12 +2012,46 @@ fn main() {
                 MenuEvent::SetClockStyle(style) => {
                     config.clock_style=style;
                     update_clock_style_checked(&tm_clock_style_entries,style);
-                    // Choosing a clock leaves a Go animation (as in the main loop).
+                    // Choosing a clock leaves a Go animation and a widget (as in the main loop).
                     #[cfg(target_os = "windows")]
                     {
                         config.go_animation = None;
                         tm_go_anim_radio.update_checked(None);
+                        config.widget = None;
+                        tm_widget_radio.update_checked(None);
                     }
+                    save_config(&config);
+                }
+                #[cfg(target_os = "windows")]
+                ev @ (MenuEvent::SetWidget(_) | MenuEvent::ToggleWidget(_)) => {
+                    let wanted = match ev {
+                        MenuEvent::SetWidget(wanted) => wanted,
+                        MenuEvent::ToggleWidget(kind) => (config.widget != Some(kind)).then_some(kind),
+                        _ => None,
+                    };
+                    config.widget = wanted;
+                    tm_widget_radio.update_checked(wanted);
+                    if wanted.is_some() {
+                        config.go_animation = None;
+                        config.go_profile_filename = None;
+                        tm_go_anim_radio.update_checked(None);
+                        config.animation_playing = false;
+                        animation_frames = None;
+                        unsafe { sdl::SDL_SetTrayEntryChecked(tm_animation_check, false) };
+                    }
+                    save_config(&config);
+                    // The widget starts once the SteelSeries device is there.
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::WidgetSetting(id) => {
+                    if widgets::ui::apply(&mut config.screen_mirror, &mut config.webcam_mirror, id) {
+                        save_config(&config);
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::ToggleVisualizer => {
+                    config.audio_visualizer = !config.audio_visualizer;
+                    unsafe { sdl::SDL_SetTrayEntryChecked(tm_visualizer_check, config.audio_visualizer) };
                     save_config(&config);
                 }
                 #[cfg(target_os = "windows")]
@@ -2072,6 +2059,8 @@ fn main() {
                     config.go_profile_filename = filename;
                     config.go_animation = Some(kind);
                     tm_go_anim_radio.update_checked(Some(kind));
+                    config.widget = None;
+                    tm_widget_radio.update_checked(None);
                     // A Go animation and a GIF never share the screen: the GIF that was going to start is dropped.
                     config.animation_playing = false;
                     animation_frames = None;
@@ -2087,6 +2076,10 @@ fn main() {
                     {
                         tm_go_anim_radio.update_checked(anim);
                         go_failures = 0;
+                        if anim.is_some() {
+                            config.widget = None;
+                            tm_widget_radio.update_checked(None);
+                        }
                     }
                     if anim.is_some() {
                         config.animation_playing = false;
@@ -2225,7 +2218,7 @@ fn main() {
                     config_updated = true;
                     config.status_notify = mode;
                     tm_status_notify.update_checked(mode);
-                    let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && config.go_animation.is_some());
+                    let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && (config.go_animation.is_some() || config.widget.is_some()));
                     notif_update(
                         &mut dev,
                         &mut notif_layer,
@@ -2236,7 +2229,13 @@ fn main() {
                     last_clock_shift_minute = None;
                 }
                 #[cfg(target_os = "windows")]
-                MenuEvent::OpenSettings => settings_ui::open(),
+                MenuEvent::OpenSettings => {
+                    // Task Manager may have changed the startup entry meanwhile.
+                    if refresh_startup(&mut config, tm_startup_check) {
+                        config_updated = true;
+                    }
+                    settings_ui::open();
+                }
                 #[cfg(target_os = "windows")]
                 MenuEvent::SetUiMode(mode) => {
                     config.ui_mode = mode;
@@ -2376,12 +2375,9 @@ fn main() {
                 }
                 #[cfg(target_os = "windows")]
                 MenuEvent::ToggleStartupFromWindow => {
-                    let next=!config.startup;
-                    if set_windows_startup(next).is_ok() {
-                        config.startup=next;
-                        unsafe{sdl::SDL_SetTrayEntryChecked(tm_startup_check,next);}
-                        config_updated=true;
-                    }
+                    let wanted = !config.startup;
+                    change_startup(&mut config, wanted, tm_startup_check);
+                    config_updated = true;
                 }
                 #[cfg(target_os = "windows")]
                 MenuEvent::ToggleMediaFromWindow => {
@@ -2401,6 +2397,8 @@ fn main() {
                     config.go_profile_filename = filename;
                     config.go_animation = Some(kind);
                     tm_go_anim_radio.update_checked(Some(kind));
+                    config.widget = None;
+                    tm_widget_radio.update_checked(None);
                     // Replace the current renderer, even when the underlying animation type is unchanged.
                     // (The running-loop handler below also releases the OLED frame.)
                     go_runner=None;
@@ -2429,6 +2427,8 @@ fn main() {
                         config.go_profile_filename = None;
                         tm_go_anim_radio.update_checked(anim);
                         if anim.is_some() {
+                            config.widget = None;
+                            tm_widget_radio.update_checked(None);
                             if let Some(id)=animation_layer.take() {dev.remove_layer(id);}
                             config.animation_playing=false;
                             animation_frames=None;
@@ -2465,6 +2465,8 @@ fn main() {
                         go_frame=None;
                         config.go_animation=None;
                         tm_go_anim_radio.update_checked(None);
+                        config.widget=None;
+                        tm_widget_radio.update_checked(None);
                     }
                     config_updated = true;
                     config.clock_style = style;
@@ -2502,18 +2504,10 @@ fn main() {
                 }
                 #[cfg(target_os = "windows")]
                 MenuEvent::ToggleStartup => {
-                    let enabled = unsafe { sdl::SDL_GetTrayEntryChecked(tm_startup_check) };
-                    if let Err(err) = set_windows_startup(enabled) {
-                        unsafe { sdl::SDL_SetTrayEntryChecked(tm_startup_check, config.startup) };
-                        MessageDialog::new()
-                            .set_level(MessageLevel::Error)
-                            .set_title("GxOled")
-                            .set_description(&format!("Could not change Windows startup setting: {err}"))
-                            .show();
-                    } else {
-                        config_updated = true;
-                        config.startup = enabled;
-                    }
+                    // The tray has already flipped its check mark: that is the wish.
+                    let wanted = unsafe { sdl::SDL_GetTrayEntryChecked(tm_startup_check) };
+                    change_startup(&mut config, wanted, tm_startup_check);
+                    config_updated = true;
                 }
                 MenuEvent::GifSelected(path) => {
                     // A project brings its own settings; a plain GIF keeps the current ones (trim is per GIF).
@@ -2578,6 +2572,8 @@ fn main() {
                                 go_frame = None;
                                 config.go_animation=None;
                                 tm_go_anim_radio.update_checked(None);
+                                config.widget=None;
+                                tm_widget_radio.update_checked(None);
                             }
                             let first = frames[0].bitmap.clone();
                             let (x, y) = dev.center_bitmap(&first);
@@ -2635,6 +2631,63 @@ fn main() {
                     config.quit_mode = mode;
                     tm_quit_mode_radio.update_checked(mode);
                 }
+                #[cfg(target_os = "windows")]
+                ev @ (MenuEvent::SetWidget(_) | MenuEvent::ToggleWidget(_)) => {
+                    let wanted = match ev {
+                        MenuEvent::SetWidget(wanted) => wanted,
+                        MenuEvent::ToggleWidget(kind) => (config.widget != Some(kind)).then_some(kind),
+                        _ => None,
+                    };
+                    // Whatever produced frames stops; the source loop starts the widget (or shows the clock).
+                    go_runner = None;
+                    go_failures = 0;
+                    if let Some(id) = go_layer.take() {
+                        dev.remove_layer(id);
+                    }
+                    go_frame = None;
+                    config.widget = wanted;
+                    tm_widget_radio.update_checked(wanted);
+                    if wanted.is_some() {
+                        config.go_animation = None;
+                        config.go_profile_filename = None;
+                        tm_go_anim_radio.update_checked(None);
+                        if let Some(id) = animation_layer.take() {
+                            dev.remove_layer(id);
+                        }
+                        config.animation_playing = false;
+                        animation_frames = None;
+                        unsafe { sdl::SDL_SetTrayEntryChecked(tm_animation_check, false) };
+                        dev.remove_layers(&time_layers);
+                        time_layers.clear();
+                        dev.remove_layers(&media_layers);
+                        media_layers.clear();
+                        if let Some(id) = notif_layer.take() {
+                            dev.remove_layer(id);
+                        }
+                    }
+                    last_media = None;
+                    last_clock_shift_minute = None;
+                    last_time = Local::now() - TimeDelta::seconds(1);
+                    config_updated = true;
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::WidgetSetting(id) => {
+                    // A running widget is restarted with the new settings by the source loop.
+                    if widgets::ui::apply(&mut config.screen_mirror, &mut config.webcam_mirror, id) {
+                        config_updated = true;
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::ToggleVisualizer => {
+                    config.audio_visualizer = !config.audio_visualizer;
+                    unsafe { sdl::SDL_SetTrayEntryChecked(tm_visualizer_check, config.audio_visualizer) };
+                    if !config.audio_visualizer {
+                        visualizer_wanted = false;
+                        media_banner_until = None;
+                    }
+                    last_media = None;
+                    config_updated = true;
+                }
                 MenuEvent::Quit => break 'main,
             }
         }
@@ -2684,14 +2737,29 @@ fn main() {
         #[cfg(target_os = "windows")]
         {
             let idle = config.idle_timeout && os.is_idle();
-            // The helper process can stop by itself: a custom profile it rejects, a crash, a virus scanner. Nothing
-            // would produce frames any more, the screen would stay blank and the loop would stay in its fast mode.
+            let turkish = config.language == ConfigLanguage::Turkish;
+            let desired = sources::desired(&config, visualizer_wanted && !visualizer_failed);
+            // A source that is no longer wanted, or wanted with other settings, is stopped (and replaced below).
+            if go_runner.as_ref().is_some_and(|(running, _)| Some(running) != desired.as_ref()) {
+                go_runner = None;
+                if let Some(id) = go_layer.take() {
+                    dev.remove_layer(id);
+                }
+                go_frame = None;
+                go_failures = 0;
+                go_last_attempt = ago(Duration::from_secs(3));
+                // The clock (or the media text) comes back at once.
+                last_time = Local::now() - TimeDelta::seconds(1);
+            }
+            // The helper process can stop by itself: a custom profile it rejects, a crash, a virus scanner, an
+            // unplugged camera. Nothing would produce frames any more, the screen would stay blank and the loop
+            // would stay in its fast mode.
             let mut go_trouble: Option<String> = None;
             if !idle {
-                if let Some(runner) = go_runner.as_mut() {
-                    if !runner.is_alive() {
-                        let reason = runner.diagnostic().unwrap_or_else(|| "the animation helper stopped".to_owned());
-                        eprintln!("Go animation helper stopped: {reason}");
+                if let Some((_, feed)) = go_runner.as_mut() {
+                    if !feed.is_alive() {
+                        let reason = feed.diagnostic().unwrap_or_else(|| "the animation helper stopped".to_owned());
+                        eprintln!("Frame source stopped: {reason}");
                         go_runner = None;
                         if let Some(id) = go_layer.take() {
                             dev.remove_layer(id);
@@ -2703,47 +2771,83 @@ fn main() {
                     }
                 }
             }
-            if !idle && oled_available && go_runner.is_none() && go_trouble.is_none() && config.go_animation.is_some()
+            if !idle && oled_available && go_runner.is_none() && go_trouble.is_none() && desired.is_some()
                 && go_last_attempt.elapsed()>=Duration::from_secs(2) {
                 go_last_attempt=Instant::now();
-                match go_bridge::Runner::start(config.go_animation.unwrap().arg(), config.go_profile_filename.as_deref()) {
-                    Ok(runner) => {
-                        go_runner = Some(runner);
+                let source = desired.clone().unwrap();
+                match sources::Feed::start(&source, turkish) {
+                    Ok(feed) => {
+                        go_runner = Some((source, feed));
                         go_started = Instant::now();
                     }
                     Err(err) => {
                         // Often a short sharing violation (a virus scanner looking at the freshly written helper).
-                        eprintln!("Go animation start failed: {err}");
-                        go_failures += 1;
-                        go_trouble = Some(err.to_string());
+                        eprintln!("Frame source start failed: {}", err.message);
+                        go_failures = if err.permanent { GO_MAX_FAILURES } else { go_failures + 1 };
+                        go_trouble = Some(err.message);
                     }
                 }
             }
             if let Some(reason) = go_trouble.filter(|_| go_failures >= GO_MAX_FAILURES) {
                 // It keeps failing: tell the user once and go back to the clock instead of retrying forever.
-                MessageDialog::new().set_level(MessageLevel::Error)
-                    .set_title("GxOled Animation")
-                    .set_description(&format!(
-                        "{}\n\n{reason}",
+                let failed = desired.clone();
+                let (title, text) = match &failed {
+                    Some(sources::Source::Visualizer) => (
+                        "GxOled Audio Visualizer",
+                        say(
+                            &config,
+                            "The audio visualizer keeps stopping, so GxOled shows the title and artist instead until it is restarted.",
+                            "Ses görselleştirici sürekli duruyor; GxOled yeniden başlatılana kadar bunun yerine başlık ve sanatçıyı gösterecek.",
+                        ),
+                    ),
+                    Some(sources::Source::ScreenMirror(_)) | Some(sources::Source::Webcam(_)) => (
+                        "GxOled Widgets",
+                        say(&config, "The widget could not run, so GxOled went back to the clock.", "Eklenti çalışamadı, bu yüzden GxOled saate döndü."),
+                    ),
+                    _ => (
+                        "GxOled Animation",
                         say(
                             &config,
                             "The animation helper keeps stopping, so GxOled went back to the clock.\nIf you chose a custom profile, open it in the profile editor and check its values.",
                             "Animasyon yardımcısı sürekli duruyor, bu yüzden GxOled saate döndü.\nÖzel bir profil seçtiyseniz profil düzenleyicide değerlerini kontrol edin.",
                         ),
-                    ))
+                    ),
+                };
+                let heading = failed.as_ref().map(|f| f.title(turkish)).unwrap_or("GxOled");
+                MessageDialog::new().set_level(MessageLevel::Error)
+                    .set_title(title)
+                    .set_description(&format!("{heading}: {text}\n\n{reason}"))
                     .show();
-                config.go_animation = None;
-                config.go_profile_filename = None;
-                tm_go_anim_radio.update_checked(None);
+                match failed {
+                    Some(sources::Source::Visualizer) => visualizer_failed = true,
+                    Some(sources::Source::ScreenMirror(_)) | Some(sources::Source::Webcam(_)) => {
+                        config.widget = None;
+                        tm_widget_radio.update_checked(None);
+                    }
+                    _ => {
+                        config.go_animation = None;
+                        config.go_profile_filename = None;
+                        tm_go_anim_radio.update_checked(None);
+                    }
+                }
                 save_config(&config);
                 go_failures = 0;
                 last_time = Local::now() - TimeDelta::seconds(1);
             }
+            // While the title of a new track is shown, the visualizer keeps running but stays off the screen.
+            let hidden = media_banner_until.is_some_and(|until| Instant::now() < until)
+                && go_runner.as_ref().is_some_and(|(s, _)| *s == sources::Source::Visualizer);
             if !idle {
-                if let Some(runner)=&go_runner {
+                if let Some((_, feed))=&go_runner {
                     let mut newest=None;
-                    while let Ok(bitmap)=runner.frames.try_recv(){newest=Some(bitmap);}
-                    if let Some(bitmap)=newest {
+                    while let Ok(bitmap)=feed.frames().try_recv(){newest=Some(bitmap);}
+                    if hidden {
+                        if let Some(id) = go_layer.take() {
+                            dev.remove_layer(id);
+                            last_time = Local::now() - TimeDelta::seconds(1); // draw the title now
+                        }
+                        go_frame = None;
+                    } else if let Some(bitmap)=newest {
                         let layer=DrawLayer::Image{bitmap:bitmap.clone(),x:0,y:0};
                         if let Some(id)=go_layer {
                             if let Err(layer)=dev.replace_layer(id,layer){go_layer=Some(dev.add_layer(layer));}
@@ -2808,7 +2912,7 @@ fn main() {
                     if wireless != is_connected {
                         is_connected = wireless;
                         notif_expiry = Local::now() + NOTIF_DUR;
-                        let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && config.go_animation.is_some());
+                        let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && (config.go_animation.is_some() || config.widget.is_some()));
                         notif_update(
                             &mut dev,
                             &mut notif_layer,
@@ -2828,6 +2932,11 @@ fn main() {
         let time = Local::now();
         if time.second() != last_time.second() || force_redraw {
             last_time = time;
+            // "When did GxOled last run" for the welcome GIF after a long break.
+            if config.last_seen.is_none_or(|seen| unix_now() - seen >= 3600) {
+                config.last_seen = Some(unix_now());
+                save_config(&config);
+            }
 
             // Remove expired notifications in Notify mode
             if config.status_notify == StatusNotifyMode::Notify
@@ -2838,7 +2947,7 @@ fn main() {
             }
             // The icon does not belong on the Casio face or over an animation (a change of clock style or the start
             // of an animation leaves it behind otherwise).
-            let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && config.go_animation.is_some());
+            let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && (config.go_animation.is_some() || config.widget.is_some()));
             let status_mode = effective_status_notify(config.status_notify, config.clock_style, animation_active);
             if status_mode == StatusNotifyMode::Off
                 && let Some(layer) = notif_layer.take()
@@ -2852,7 +2961,7 @@ fn main() {
                 // The user is back: a GIF that was playing when the screen went blank plays again (a Go animation
                 // already does, and so does the clock). Done through the normal Start so it behaves the same.
                 gif_resume_after_idle = false;
-                if config.go_animation.is_none() && config.animation_path.is_some() && animation_layer.is_none() {
+                if config.go_animation.is_none() && config.widget.is_none() && config.animation_path.is_some() && animation_layer.is_none() {
                     unsafe { sdl::SDL_SetTrayEntryChecked(tm_animation_check, true) };
                     let _ = menu_tx.send(MenuEvent::ToggleAnimation);
                 }
@@ -2873,21 +2982,54 @@ fn main() {
                     gif_resume_after_idle = true;
                 }
                 unsafe { sdl::SDL_SetTrayEntryChecked(tm_animation_check, false) };
-            } else if animation_layer.is_some() || (cfg!(target_os = "windows") && config.go_animation.is_some()) {
+            } else if animation_layer.is_some() || (cfg!(target_os = "windows") && (config.go_animation.is_some() || config.widget.is_some())) {
                 // Animation owns the OLED while it is active.
                 // Keep tray/status processing alive, but don't redraw the clock/media over it.
-            } else {
-                // Update notifications
-                if notif_layer.is_none() {
-                    notif_update(&mut dev, &mut notif_layer, status_mode, is_connected, notif_expiry);
+                #[cfg(target_os = "windows")]
+                {
+                    visualizer_wanted = false;
                 }
-
-                // Fetch media once a second (before pausing screen)
-                let media = if config.show_media && !config.animation_playing && config.go_animation.is_none() {
+            } else {
+                // Fetch media once a second (before pausing screen): for the title / artist text and for the
+                // audio visualizer, which shows while media plays.
+                let visualizer_enabled = cfg!(target_os = "windows") && config.audio_visualizer && os.supports_media();
+                let playing = if (config.show_media || visualizer_enabled) && !config.animation_playing && config.go_animation.is_none() {
                     os.get_media().map(Media::sanitize)
                 } else {
                     None
                 };
+                #[cfg(target_os = "windows")]
+                let visualizer_shows = {
+                    let track = playing.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
+                    visualizer_wanted = visualizer_enabled && playing.is_some() && !visualizer_failed;
+                    if !visualizer_wanted {
+                        media_banner_until = None;
+                    } else if config.show_media && track != last_track {
+                        // A new track (or playback started): its title and artist first, then the visualizer.
+                        media_banner_until = Some(Instant::now() + MEDIA_BANNER);
+                    }
+                    last_track = track;
+                    visualizer_wanted && media_banner_until.is_none_or(|until| Instant::now() >= until)
+                };
+                #[cfg(not(target_os = "windows"))]
+                let visualizer_shows = false;
+                let media = if config.show_media && !visualizer_shows { playing } else { None };
+                if visualizer_shows {
+                    // The visualizer owns the screen: no clock, no title, no status icon underneath.
+                    dev.remove_layers(&time_layers);
+                    time_layers.clear();
+                    dev.remove_layers(&media_layers);
+                    media_layers.clear();
+                    last_media = None;
+                    last_clock_shift_minute = None;
+                    if let Some(id) = notif_layer.take() {
+                        dev.remove_layer(id);
+                    }
+                } else {
+                // Update notifications
+                if notif_layer.is_none() {
+                    notif_update(&mut dev, &mut notif_layer, status_mode, is_connected, notif_expiry);
+                }
 
                 // Time. Update the existing clock layer atomically rather than pausing the
                 // render thread; a native tray menu can block this UI loop for several seconds.
@@ -3015,6 +3157,7 @@ fn main() {
                     }
                     last_media = media;
                 }
+                }
 
             }
         }
@@ -3067,7 +3210,7 @@ fn main() {
                     (frame, true)
                 } else if gif_wanted {
                     (gif_preview_screen(&mut preview_gif, &mut studio_slot, &config, screen_w, screen_h), false)
-                } else if config.time_mode != ConfigTimeMode::Off && config.go_animation.is_none() {
+                } else if config.time_mode != ConfigTimeMode::Off && config.go_animation.is_none() && config.widget.is_none() {
                     let clock = dev.clock_screen(
                         config.clock_style.to_draw(),
                         config.time_mode == ConfigTimeMode::H12,
@@ -3093,6 +3236,7 @@ fn main() {
     #[cfg(target_os = "windows")]
     drop(go_runner);
     // Changes made in the last moments (the same pass as the Quit click, a slider that was still being applied).
+    config.last_seen = Some(unix_now());
     save_config(&config);
     // Take the icon out of the notification area now; otherwise Windows leaves a dead icon there until the mouse
     // passes over it.
@@ -3313,30 +3457,66 @@ mod gif_studio_tests {
 }
 
 #[cfg(test)]
-mod startup_entry_tests {
-    use super::startup_command_target;
-    use std::path::PathBuf;
+mod welcome_gif_tests {
+    use super::*;
 
-    #[test]
-    fn the_program_of_a_startup_command_is_found() {
-        assert_eq!(
-            startup_command_target(r#""C:\Program Files\GxOled\gxoled.exe""#),
-            Some(PathBuf::from(r"C:\Program Files\GxOled\gxoled.exe"))
-        );
-        assert_eq!(
-            startup_command_target(r#""D:\tools\gxoled.exe" --classic-ui"#),
-            Some(PathBuf::from(r"D:\tools\gxoled.exe"))
-        );
-        assert_eq!(startup_command_target(r"C:\tools\GxOled.EXE -x"), Some(PathBuf::from(r"C:\tools\GxOled.EXE")));
-        assert_eq!(startup_command_target("\"C:\\x\\a.exe\"\0\0"), Some(PathBuf::from(r"C:\x\a.exe")));
+    const DAY: i64 = 24 * 60 * 60;
+
+    fn fake_sample() -> Option<PathBuf> {
+        Some(PathBuf::from("sample.gif"))
     }
 
     #[test]
-    fn a_command_without_a_program_gives_nothing() {
-        assert_eq!(startup_command_target(""), None);
-        assert_eq!(startup_command_target("\"\""), None);
-        assert_eq!(startup_command_target("\"C:\\unterminated"), None);
-        assert_eq!(startup_command_target("rundll32 something"), None);
+    fn the_first_start_brings_the_sample_with_cover_and_plays_it() {
+        let mut c = Config::default();
+        welcome_gif_with(&mut c, true, 1000, fake_sample);
+        assert_eq!(c.animation_path.as_deref(), Some(Path::new("sample.gif")));
+        assert_eq!(c.animation_settings.fit, gxoled_studio::Fit::Cover);
+        assert!(c.animation_playing);
+        assert_eq!(c.last_seen, Some(1000));
+    }
+
+    #[test]
+    fn an_ordinary_start_keeps_the_screen_as_it_was() {
+        let mut c = Config { last_seen: Some(10 * DAY), animation_path: Some("mine.gif".into()), ..Config::default() };
+        welcome_gif_with(&mut c, false, 10 * DAY + 3600, fake_sample);
+        assert_eq!(c.animation_path.as_deref(), Some(Path::new("mine.gif")), "the user's own GIF is kept");
+        assert!(!c.animation_playing);
+        assert_eq!(c.animation_settings.fit, gxoled_studio::Fit::Contain, "the user's settings are kept");
+    }
+
+    #[test]
+    fn after_a_week_away_the_gif_plays_again_unless_something_else_was_chosen() {
+        let mut c = Config { last_seen: Some(0), animation_path: Some("mine.gif".into()), ..Config::default() };
+        welcome_gif_with(&mut c, false, 7 * DAY, fake_sample);
+        assert!(c.animation_playing);
+        let mut c = Config { last_seen: Some(0), go_animation: Some(GoAnimation::Matrix), ..Config::default() };
+        welcome_gif_with(&mut c, false, 30 * DAY, fake_sample);
+        assert!(!c.animation_playing, "a chosen animation is not replaced");
+        let mut c = Config { last_seen: Some(0), widget: Some(widgets::WidgetKind::ScreenMirror), ..Config::default() };
+        welcome_gif_with(&mut c, true, 30 * DAY, fake_sample);
+        assert!(!c.animation_playing, "a chosen widget is not replaced");
+    }
+
+    #[test]
+    fn an_upgrade_gets_the_sample_without_playing_it() {
+        // Settings of v0.6.2 have no last_seen and no GIF.
+        let mut c = Config::default();
+        welcome_gif_with(&mut c, false, 5 * DAY, fake_sample);
+        assert!(c.animation_path.is_some() && !c.animation_playing);
+    }
+
+    #[test]
+    fn the_sample_file_is_written_once_and_is_a_gif() {
+        let dir = std::env::temp_dir().join(format!("gxoled-sample-{}", std::process::id()));
+        let path = install_sample_gif_in(&dir).expect("written");
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a"));
+        assert_eq!(bytes.len(), SAMPLE_GIF.len());
+        assert_eq!(install_sample_gif_in(&dir), Some(path));
+        let studio = gxoled_studio::Studio::open(dir.join(SAMPLE_GIF_NAME), gxoled_studio::Settings::default(), SCREEN_DIMS);
+        assert!(studio.is_ok(), "GIF Studio opens the sample");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

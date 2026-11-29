@@ -1,10 +1,15 @@
 //! The Go code is an internal renderer and never opens the SteelSeries HID device.
-//! The child is launched only for a selected SteelClock animation and is killed on Drop.
+//! The child is launched only while one of its sources is selected (a SteelClock animation, the audio
+//! visualizer, the screen mirror) and is killed on Drop.
+//!
+//! IPC: the child writes successive 1024-byte frames, 128 × 64 pixels, row-major, MSB first (bit 7 of byte 0 is
+//! the top-left pixel). This is the helper's own format, not the base station's HID report; `gxoled_draw` turns
+//! the `Bitmap` into device packets.
 #![cfg(target_os = "windows")]
 
 use anyhow::{Context, Result};
 use gxoled_lib::Bitmap;
-use std::{io::Read, process::{Child, Command, Stdio}, sync::{Arc, Mutex, mpsc::{self, Receiver}}, thread::{self, JoinHandle}, path::PathBuf};
+use std::{io::{Read, Write}, process::{Child, Command, Stdio}, sync::{Arc, Mutex, mpsc::{self, Receiver}}, thread::{self, JoinHandle}, path::PathBuf};
 use std::os::windows::process::CommandExt;
 
 const RENDERER: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../go_animations/gxoled-animations.exe"));
@@ -33,7 +38,34 @@ fn executable() -> Result<PathBuf> {
     }
     Ok(dest)
 }
+/// Where the helper gets its profile from.
+enum ProfileArg<'a> {
+    /// `--profile-file` (the user's edited copy), or the profile built into the helper when there is none.
+    File(Option<PathBuf>),
+    /// `--profile-stdin`: JSON written to the child's standard input (built by GxOled, e.g. the screen mirror).
+    Json(&'a str),
+}
+
+/// Pixel `idx` (row-major) of a 1024-byte MSB-first frame.
+pub fn frame_pixel(frame: &[u8], idx: usize) -> bool {
+    frame[idx / 8] & (0x80 >> (idx % 8)) != 0
+}
+
+/// Decode one 1024-byte helper frame.
+pub fn decode_frame(frame: &[u8; 1024]) -> Bitmap {
+    let mut bitmap = Bitmap::new(128, 64, false);
+    for idx in 0..8192usize {
+        bitmap.data.set(idx, frame_pixel(frame, idx));
+    }
+    bitmap
+}
+
 impl Runner {
+    /// Run a built-in name with a profile GxOled built (`--profile-stdin`).
+    pub fn start_with_profile(animation: &str, profile_json: &str) -> Result<Self> {
+        Self::launch(animation, ProfileArg::Json(profile_json))
+    }
+
     pub fn start(animation: &str, filename: Option<&str>) -> Result<Self> {
         let config = directories::BaseDirs::new().map(|base| {
             let profiles = base.config_dir().join("GxOled").join("profiles");
@@ -45,13 +77,37 @@ impl Runner {
                 None => profiles.join(format!("{animation}.json")),
             }
         });
+        Self::launch(animation, ProfileArg::File(config.filter(|path| path.is_file())))
+    }
+
+    fn launch(animation: &str, profile: ProfileArg) -> Result<Self> {
         let mut command = Command::new(executable()?);
         command.args(["--animation", animation]);
-        if let Some(path) = &config {if path.is_file() {command.arg("--profile-file").arg(path);}}
+        let stdin = match &profile {
+            ProfileArg::File(Some(path)) => {
+                command.arg("--profile-file").arg(path);
+                Stdio::null()
+            }
+            ProfileArg::File(None) => Stdio::null(),
+            ProfileArg::Json(_) => {
+                command.arg("--profile-stdin");
+                Stdio::piped()
+            }
+        };
         let mut child = command
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn().with_context(||format!("Couldn't start Go animation '{animation}'"))?;
+        if let ProfileArg::Json(json) = profile {
+            // At most 64 KiB; written from a short-lived thread so a child that stops early can never block us.
+            if let Some(mut input) = child.stdin.take() {
+                let json = json.as_bytes().to_vec();
+                thread::spawn(move || {
+                    let _ = input.write_all(&json);
+                    // Dropping `input` closes the pipe: the helper sees the end of its profile.
+                });
+            }
+        }
         let mut stdout = child.stdout.take().context("renderer stdout unavailable")?;
         let first_diagnostic = Arc::new(Mutex::new(String::new()));
         let diagnostics = child.stderr.take().map(|mut stderr| {
@@ -77,11 +133,9 @@ impl Runner {
         let reader=thread::spawn(move || {
             let mut buf=[0u8;1024];
             while stdout.read_exact(&mut buf).is_ok() {
-                let mut bitmap=Bitmap::new(128,64,false);
-                // The original SteelClock ImageToBytes uses MSB-first packed rows.
-                for idx in 0..8192usize {
-                    bitmap.data.set(idx, buf[idx/8] & (0x80 >> (idx%8)) != 0);
-                }
+                // The original SteelClock ImageToBytes uses MSB-first packed rows. A full channel drops the frame:
+                // the newest picture matters, a slow consumer never makes the helper wait.
+                let bitmap = decode_frame(&buf);
                 match sender.try_send(Arc::new(bitmap)) {
                     Ok(()) | Err(mpsc::TrySendError::Full(_)) => {},
                     Err(mpsc::TrySendError::Disconnected(_)) => break,
@@ -108,5 +162,62 @@ impl Drop for Runner {
         let _=self.child.wait();
         if let Some(handle)=self.reader.take() { let _=handle.join(); }
         if let Some(handle)=self.diagnostics.take() { let _=handle.join(); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_frame, executable};
+    use std::{io::Write, process::{Command, Stdio}};
+
+    #[test]
+    fn frames_are_msb_first_and_row_major() {
+        let mut frame = [0u8; 1024];
+        frame[0] = 0x80; // (0, 0)
+        frame[1] = 0x40; // (9, 0)
+        frame[16] = 0x01; // (7, 1)
+        frame[1023] = 0x01; // (127, 63)
+        let b = decode_frame(&frame);
+        assert_eq!((b.w, b.h), (128, 64));
+        let lit: Vec<usize> = (0..8192).filter(|i| b.data[*i]).collect();
+        assert_eq!(lit, vec![0, 9, 128 + 7, 8191]);
+    }
+
+    /// The helper that is embedded in this very build (Windows CI runs it).
+    #[test]
+    fn the_embedded_helper_draws_hacker_code() {
+        let exe = executable().expect("helper extracted");
+        let out = Command::new(&exe).args(["--animation", "hacker", "--frames", "3"]).output().expect("helper runs");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.stdout.len(), 3 * 1024, "three 1024-byte frames");
+    }
+
+    #[test]
+    fn the_embedded_helper_refuses_an_animation_profile_that_captures_the_screen() {
+        let exe = executable().expect("helper extracted");
+        let profile = r#"{"refresh_rate_ms":33,"display":{"width":128,"height":64},"widgets":[
+            {"type":"matrix","position":{"x":0,"y":0,"w":128,"h":64}},
+            {"type":"screen_mirror","position":{"x":0,"y":0,"w":128,"h":64}}]}"#;
+        let mut child = Command::new(&exe)
+            .args(["--animation", "matrix", "--profile-stdin", "--frames", "1"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("helper runs");
+        child.stdin.take().unwrap().write_all(profile.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty(), "no frame of a refused profile");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("not allowed"));
+    }
+
+    #[test]
+    fn the_embedded_helper_runs_the_visualizer_with_or_without_a_sound_device() {
+        // Without an audio output (a CI machine) the SteelClock widget draws "NO AUDIO" instead of failing.
+        let exe = executable().expect("helper extracted");
+        let out = Command::new(&exe).args(["--animation", "visualizer", "--frames", "3"]).output().expect("helper runs");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.stdout.len(), 3 * 1024);
     }
 }

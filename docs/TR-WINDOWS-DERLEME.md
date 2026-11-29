@@ -1,7 +1,7 @@
 # Windows'ta kaynak koddan derleme (TR)
 
 > **Önce şunu bil:** Sadece kullanmak için derleme yapman GEREKMİYOR; hazır EXE'yi
-> [Releases](https://github.com/MehmetNY/GxOled-Steelseries-Oled-Control-Panel/releases) sayfasından indirebilirsin.
+> [Releases](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases) sayfasından indirebilirsin.
 > Bu rehber, kaynak koddan kendi EXE'ni üretmek isteyenler içindir.
 
 ## 1. Gerekenler (bir kez kurulur)

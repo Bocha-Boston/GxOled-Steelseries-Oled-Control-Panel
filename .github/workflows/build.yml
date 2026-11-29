@@ -2,6 +2,12 @@ name: Build
 on: [push, pull_request]
 permissions:
   contents: read
+env:
+  # The embedded Go helper (go_animations/gxoled-animations.exe) is built reproducibly with exactly this Go version;
+  # CI rebuilds it and fails when the committed file is not the one this source produces. Keep it in step with
+  # release.yml and go_animations/build-windows.sh.
+  GO_VERSION: '1.24.7'
+  GOTOOLCHAIN: local
 jobs:
   unit-tests:
     name: Unit tests
@@ -33,15 +39,31 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go_animations/go.sum
       - name: Go version
         run: go version
-      - name: Vet and test the renderer and the widgets
+      - name: Formatting
+        working-directory: go_animations
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Vet (Linux and Windows) and test the renderer and the widgets
         working-directory: go_animations
         run: |
           go vet ./...
+          GOOS=windows go vet ./...
           go test ./...
       - name: The two copies of the built-in profiles are identical
         run: diff -r go_animations/profiles/128x64 go_animations/cmd/renderer/profiles
+      - name: The committed helper EXE is exactly the one this source builds
+        working-directory: go_animations
+        run: |
+          sha256sum gxoled-animations.exe
+          ./build-windows.sh
+          sha256sum gxoled-animations.exe
+          git diff --exit-code --stat -- gxoled-animations.exe
 
   windows-msvc-build:
     name: Windows MSVC build
@@ -49,6 +71,40 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go_animations/go.sum
+      - name: The embedded Go helper rebuilt on Windows is byte-identical (as the release workflow checks)
+        shell: pwsh
+        working-directory: go_animations
+        env:
+          CGO_ENABLED: '0'
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$env:RUNNER_TEMP/rebuilt.exe" ./cmd/renderer
+          $committed = (Get-FileHash gxoled-animations.exe -Algorithm SHA256).Hash
+          $rebuilt = (Get-FileHash "$env:RUNNER_TEMP/rebuilt.exe" -Algorithm SHA256).Hash
+          "committed $committed"
+          "rebuilt   $rebuilt"
+          if ($committed -ne $rebuilt) { throw 'the helper built on Windows differs from the committed one' }
+      - name: Smoke test of the helper on Windows (hacker code, visualizer without sound device, screen mirror)
+        shell: pwsh
+        working-directory: go_animations
+        run: |
+          foreach ($name in @('hacker', 'matrix', 'visualizer')) {
+            $out = "$env:RUNNER_TEMP/$name.bin"
+            $p = Start-Process -FilePath ./gxoled-animations.exe -ArgumentList @('--animation', $name, '--frames', '5') -RedirectStandardOutput $out -RedirectStandardError "$out.err" -NoNewWindow -Wait -PassThru
+            $size = (Get-Item $out).Length
+            "$name exit $($p.ExitCode), $size bytes"
+            if ($p.ExitCode -ne 0 -or $size -ne 5120) { Get-Content "$out.err"; throw "$name failed" }
+          }
+          # The screen capture needs a desktop; a CI service session may not have one, so this is only reported.
+          $p = Start-Process -FilePath ./gxoled-animations.exe -ArgumentList @('--animation', 'screenmirror', '--frames', '3') -RedirectStandardOutput "$env:RUNNER_TEMP/mirror.bin" -RedirectStandardError "$env:RUNNER_TEMP/mirror.err" -NoNewWindow -Wait -PassThru
+          "screenmirror exit $($p.ExitCode), $((Get-Item "$env:RUNNER_TEMP/mirror.bin").Length) bytes (informational)"
+          Get-Content "$env:RUNNER_TEMP/mirror.err" -ErrorAction SilentlyContinue | Select-Object -First 3
       - name: Cache
         uses: actions/cache@v6
         with:

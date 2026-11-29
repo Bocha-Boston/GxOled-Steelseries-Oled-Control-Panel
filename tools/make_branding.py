@@ -283,7 +283,7 @@ def social(w: int = 1280, h: int = 640) -> Image.Image:
     oled = oled_mock(2)
     img.alpha_composite(oled, (w - 96 - oled.width, 96))
     chips(img, 96, h - 160, FEATURES, inter("Medium", 21))
-    d.text((96, h - 78), "github.com/MehmetNY/GxOled-Steelseries-Oled-Control-Panel", font=inter("Regular", 21), fill=MUTED + (255,))
+    d.text((96, h - 78), "github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel", font=inter("Regular", 21), fill=MUTED + (255,))
     return img
 
 

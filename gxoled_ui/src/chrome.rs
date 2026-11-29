@@ -23,6 +23,7 @@ pub fn nav_icon(page: Page) -> &'static str {
         Page::GifStudio => "image",
         Page::Display => "monitor",
         Page::Media => "music",
+        Page::Widgets => "layout-grid",
         Page::About => "info",
     }
 }
@@ -40,6 +41,8 @@ pub fn nav_label(page: Page, tr: bool) -> &'static str {
         (Page::Display, true) => "Ekran",
         (Page::Media, false) => "Media",
         (Page::Media, true) => "Medya",
+        (Page::Widgets, false) => "Widgets",
+        (Page::Widgets, true) => "Eklentiler",
         (Page::About, false) => "About",
         (Page::About, true) => "Hakkında",
     }
@@ -130,7 +133,7 @@ fn sidebar(c: &mut Ctx, _h: f32) {
     }
 
     // Quit sits right under the page list, separated by a rule (as in the design).
-    let rule_y = 111.5 + 7.0 * 47.5 + 12.0;
+    let rule_y = 111.5 + Page::ALL.len() as f32 * 47.5 + 12.0;
     c.sc.rect(Rect::new(10.0, rule_y, 180.0, 1.0), 0.0, p.divider);
     let q = Rect::new(10.0, rule_y + 8.0, 180.0, 45.0);
     if c.pressed(ids::QUIT) {
@@ -209,7 +212,7 @@ pub fn footer_chip(c: &mut Ctx, x: f32, y: f32, w: f32) -> Rect {
     let r = Rect::new(x, y, w, 61.0);
     c.card_frame(r);
     logo_mark(&mut c.sc, x + 18.0, (r.cy() - 14.0).round(), 28.0, 2.0);
-    c.sc.text_mid(x + 59.0, r.cy(), "GxOled Advanced · MehmetNY", &Text::new(13.8, 400, p.text_muted));
+    c.sc.text_mid(x + 59.0, r.cy(), "GxOled Advanced · Bocha-Boston", &Text::new(13.8, 400, p.text_muted));
     let v = c.m.version.clone();
     c.sc.text_mid(r.right() - 20.0, r.cy(), &v, &Text::new(13.8, 400, p.text_muted).end());
     r

@@ -1,6 +1,6 @@
 # GIF Studio
 
-*Added in v0.6.0 · preview Pause / Play and the memory rules in v0.6.1 · GIFs play at their real speed on the OLED in v0.6.2.*
+*Added in v0.6.0 · preview Pause / Play and the memory rules in v0.6.1 · GIFs play at their real speed on the OLED in v0.6.2 · sample GIF in v0.7.0.*
 
 The **GIF Studio** page of the modern settings window turns any GIF into a 1-bit animation for the 128 × 64 OLED, lets
 you tune how it looks while you watch the result, plays it on the base station, and exports it again as a GIF.
@@ -8,6 +8,14 @@ you tune how it looks while you watch the result, plays it on the base station, 
 It is a Rust reimplementation of the processing model of [GGIF-Studio](https://github.com/D4rkTT/GGIF-Studio)
 (MIT, © 2026 Abdelnour Osman; see `THIRD_PARTY_NOTICES.md`). No Node.js, Electron or GameSense is involved; Rust stays
 the only OLED writer.
+
+## Sample GIF (v0.7.0)
+
+GxOled comes with a 256 × 256, 72-frame "space cat" GIF. When no GIF of yours is set, it is copied to
+`%APPDATA%\GxOled\samples\` and opened in GIF Studio with the picture set to **Cover**; its previews play as usual.
+On the very first start of GxOled, and when GxOled starts after **7 days or more** without running, the GIF (the
+sample or yours) also plays **on the OLED** by itself — unless an animation or a widget is chosen, which is never
+overruled. Any other start keeps the OLED as you left it. Adding your own GIF replaces the sample in GIF Studio.
 
 ## Using it
 

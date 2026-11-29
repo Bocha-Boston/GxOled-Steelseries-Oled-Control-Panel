@@ -1,19 +1,37 @@
 # Source provenance
 
-This self-contained Go module uses unmodified Go widget algorithms from
-https://github.com/pozitronik/steelclock-go (source archive provided by user).
+This self-contained Go module uses Go widget algorithms from
+https://github.com/pozitronik/steelclock-go (GPL-3.0, the same licence as GxOled).
 
-- `internal/widget/{matrix,hyperspace,gameoflife,starwarsintro}/*.go`:
-  originals, including upstream unit tests.
-- `internal/bitmap/{draw.go,internal_font.go,segment.go,image.go}` and
-  `internal/bitmap/glyphs/*.go`: upstream original graphics and dithering.
-- `internal/config/*.go`: upstream original configuration structures.
+## Taken unmodified from upstream
+
+- `internal/widget/{matrix,hyperspace,gameoflife,starwarsintro}/*.go`: the first four effects, from the source
+  archive the maintainer supplied (SteelClock v1.7.6.2), including upstream unit tests.
+- `internal/widget/{hackercode,audiovisualizer,screenmirror}/*.go` (v0.7.0): Hacker Code, Audio Visualizer and Screen
+  Mirror, from upstream commit `bcdee39` (2026-11), including upstream unit tests.
+- `internal/widget/error.go` ("NO AUDIO" placeholder), `internal/shared/**`, `internal/wca/*.go`,
+  `internal/bitmap/text.go`: the helpers those three widgets need, from the same commit.
+- `internal/bitmap/{draw.go,internal_font.go,segment.go,image.go}` and `internal/bitmap/glyphs/*.go`: upstream
+  graphics, dithering and bitmap fonts.
+- `internal/config/*.go` (except `gxoled.go`): upstream configuration structures and defaults.
 - `internal/widget/{base_widget.go,widget.go}`: upstream lifecycle contracts.
-- `internal/widget/registry.go` and `internal/bitmap/border.go`:
-  adapter-only code to link the minimal four-widget module without the
-  unrelated web editor, music players, HID backends, or third-party services.
-- `cmd/renderer/`: new GxOled bridge emitting 128x64 MSB-packed frames to
-  stdout. It never opens HID/USB hardware.
-- `profiles/128x64/*.json`: user's SteelClock v1.7.6.2 release profiles.
+- `profiles/128x64/{matrix,hyperspace,starwars_intro,game_of_life}.json`: the maintainer's SteelClock v1.7.6.2
+  profiles; `hacker_code.json` and `audio_visualizer.json`: upstream `profiles/128x64` at `bcdee39`.
 
-The code is GPL-3.0, matching the root GxOled LICENSE.
+## GxOled adaptations
+
+- `internal/bitmap/font.go`: upstream file with **one change** - `downloadBundledFont` never downloads anything (the
+  helper must not reach the network). A font name that is not a bitmap font or a Windows font falls back to Go's
+  built-in face. `font_test.go` tests that no request is made instead of testing the download.
+- `internal/widget/registry.go`: the upstream registration API (`Register` in each widget's `init`) plus `Lookup`.
+- `internal/config/gxoled.go`: exposes the upstream per-widget defaults to the renderer.
+- `profiles/128x64/screen_mirror.json`: GxOled's full-screen (128 × 64) version of the upstream profile; GxOled
+  normally builds this profile itself from the Widgets page settings and passes it on standard input.
+- `cmd/renderer/`: the GxOled bridge (registry-backed dispatch, profile validation, layered compositing with z-order,
+  clipping and transparency, 128 × 64 MSB-first frames on stdout). It never opens HID/USB hardware.
+
+## Building the helper
+
+`build-windows.sh` builds `gxoled-animations.exe` reproducibly (`-trimpath -buildvcs=false -ldflags="-s -w -buildid="`,
+`CGO_ENABLED=0`). With the Go version CI uses (`GO_VERSION` in `.github/workflows/build.yml`) the result is
+byte-identical to the committed file; CI and the release workflow rebuild it and fail if it is not.

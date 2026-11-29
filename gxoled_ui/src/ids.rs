@@ -84,6 +84,40 @@ pub const STUDIO_SLIDER_BASE: u32 = 6200;
 /// Number of studio sliders (zoom, shift x/y, brightness, contrast, gamma, threshold, speed, min frame, first/last frame).
 pub const STUDIO_SLIDER_COUNT: usize = 11;
 
+// Media page (v0.7.0).
+/// Audio visualizer while media plays (toggle).
+pub const VISUALIZER: u32 = 6350;
+
+// Widgets page (v0.7.0).
+/// Start / stop buttons.
+pub const WIDGET_SCREEN: u32 = 6300;
+pub const WIDGET_WEBCAM: u32 = 6301;
+/// In `UiModel::checked` while the widget runs (not clickable).
+pub const WIDGET_SCREEN_ON: u32 = 6302;
+pub const WIDGET_WEBCAM_ON: u32 = 6303;
+/// 6310..=6312 = fit, fill, stretch.
+pub const SCREEN_SCALE_BASE: u32 = 6310;
+/// 6315..=6317 = Floyd-Steinberg, ordered, none.
+pub const SCREEN_DITHER_BASE: u32 = 6315;
+/// Primary display / all displays (radio).
+pub const SCREEN_DISPLAY_PRIMARY: u32 = 6320;
+pub const SCREEN_DISPLAY_ALL: u32 = 6321;
+/// 6322..=6324 = 10, 15, 30 captures per second.
+pub const SCREEN_FPS_BASE: u32 = 6322;
+/// 6330..=6332 = fit, fill, stretch.
+pub const WEBCAM_SCALE_BASE: u32 = 6330;
+/// 6335..=6338 = Floyd-Steinberg, Atkinson, ordered, threshold.
+pub const WEBCAM_DITHER_BASE: u32 = 6335;
+pub const WEBCAM_MIRROR: u32 = 6340;
+pub const WEBCAM_AUTO_LEVELS: u32 = 6341;
+/// 6345..=6347 = camera 1, 2, 3.
+pub const WEBCAM_CAMERA_BASE: u32 = 6345;
+
+/// Chips and toggles of the two widget cards (not the start / stop buttons).
+pub fn is_widget_setting(id: u32) -> bool {
+    (SCREEN_SCALE_BASE..WEBCAM_CAMERA_BASE + 3).contains(&id)
+}
+
 pub const EDITOR_SAVE: u32 = 401;
 pub const EDITOR_RESET: u32 = 402;
 pub const EDITOR_IMPORT: u32 = 403;

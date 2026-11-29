@@ -1,6 +1,7 @@
 # Known issues and limits
 
-*State of v0.6.2.* This page lists what the v0.6.2 audit found and did **not** fix, plus limits a user can run into.
+*State of v0.7.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0 added to the list, and
+limits a user can run into.
 What *was* fixed is in [`../CHANGELOG.md`](../CHANGELOG.md). Nothing here was tested on a real PC with a base station:
 see [Not verified](#not-verified-on-real-hardware) at the end.
 
@@ -9,7 +10,9 @@ Bu sayfa **giderilmeyenleri** ve kullanıcıyı etkileyebilecek sınırları lis
 profillerinde aşırı değerler yardımcı programı çökertebilir (artık fark edilip kapatılıyor, ama doğrulayıcı değerleri
 hâlâ denetlemiyor); klasik pencere yüksek DPI'da küçük kalır (varsayılan modern pencerede sorun yok); Casio 12 saat
 kipinde AM/PM işareti yok; GIF Studio çok büyük kaynaklarda ince çizgileri örnekleme hatasıyla bozabilir. Hiçbir şey
-gerçek bir baz istasyonunda denenmedi.
+gerçek bir baz istasyonunda denenmedi. v0.7.0: Windows ile başlat sorunu giderildi; gömülü Go yardımcısının kaynaktan
+derlendiği artık CI'da bayt bayt doğrulanıyor. Eklentiler (ekran / webcam yansıtma) ve ses görselleştirici gerçek bir
+masaüstünde, kamerada ve müzikle denenmedi; derlemeden eklenti yükleyen bir eklenti sistemi yok (`docs/WIDGETS.md`).
 
 ## How this list was made
 
@@ -28,9 +31,10 @@ quality only.
   Linux build of the same source): `position.h = 0` or `min_length > max_length` in *Matrix*, `position.w = 0` or
   `stars.brightness = 1` in *Star Wars*, a negative `position.w` or a size of 100000 in *Game of Life*, a count or
   `star_count` of two billion, `trail_length = 1e9` in *Hyperspace*. v0.6.2 notices a helper that **exits** (restarts it
-  at most every 2 s; after three quick stops it returns to the clock and shows the helper's first error line). A helper that
-  stays **alive but silent** (a CPU spin, a huge allocation) is not detected, and the profile checker
-  (`valid_profile_text`, `gxoled_app/src/settings_window.rs`) still checks only widget type, size and delay.
+  at most every 2 s; after three quick stops it returns to the clock and shows the helper's first error line). v0.7.0's
+  renderer refuses positions of 0 or more than 512 px and more than 8 widgets, but the widget-specific numbers (counts,
+  lengths, brightness) are still not checked, and a helper that stays **alive but silent** (a CPU spin, a huge
+  allocation) is not detected.
   *Workaround:* keep custom values close to the shipped profiles. *Fix belongs in* `go_animations/cmd/renderer/main.go`
   (bounds checks and a `recover`; the upstream packages must stay byte-identical).
 - **Imported profiles are stored pretty-printed.** The 64 KiB limit is checked on the text as imported; a minified
@@ -46,9 +50,9 @@ quality only.
 - **Environment checks overwrite saved settings.** When the OS reports that it cannot supply media information or idle
   time (GNOME/X11 without D-Bus, a failed WinRT request), *Show media* / *Screensaver when idle* are set to off and the next
   save keeps them off (`main.rs`, tray set-up).
-- **Start with Windows.** A start-up entry stored as `REG_EXPAND_SZ` is read as "off". An entry disabled in Task Manager
-  (`…\Explorer\StartupApproved\Run`) still shows as "on" and GxOled cannot re-enable it. A registry error from the
-  settings window is swallowed (the tray menu shows a dialog). v0.6.2 repoints an entry whose program no longer exists.
+- **Start with Windows.** Fixed in v0.7.0 (it could not be switched off; Task Manager's mark was ignored; errors were
+  swallowed). Left: only the current user's `Run` key is handled — an entry another tool put in the Startup folder, in
+  `HKEY_LOCAL_MACHINE` or in the Task Scheduler is neither shown nor removed.
 - **Media information.** On Linux and macOS a track without an artist (podcasts, many browser sources) is not shown;
   Windows shows it. Windows asks for the *current* media session only (`GetCurrentSession()`), so a paused browser session
   may hide a playing player — not verified. The start-up call into the media service has no time-out (a stalled service
@@ -157,14 +161,31 @@ quality only.
   `*.sh text eol=lf`, so a CRLF checkout breaks `build.sh`.
 - **udev rules** use `MODE="0666"` (any local user may talk to the HID device); `TAG+="uaccess"` would be tighter. All six supported
   product IDs are covered since v0.6.2.
-- **The embedded Go helper cannot be proven identical to the source.** `go_animations/gxoled-animations.exe` (2 807 808 bytes,
-  go1.23.2, `-trimpath`, stripped) was committed with the Go source in one commit (`4f5c49b`, 2026-10-27). Its profile bytes, flag and
-  error strings and the 196 function names of the project's own packages match a fresh build of the current tree, but byte-for-byte
-  equality could not be shown (the exact toolchain could not be downloaded). The new CI job builds and tests the Go *source*; it does not
-  rebuild the committed EXE. `gxoled_app/src/go_bridge.rs` also reads the whole 2.8 MB EXE on every start and replaces the extracted copy
-  by remove-then-rename (a locked old copy or a virus scanner can make an update fail).
+- **The embedded Go helper.** Since v0.7.0 it is built reproducibly and CI (Linux and Windows) plus the release workflow
+  fail unless `go_animations/gxoled-animations.exe` is byte-identical to the build of the committed source. Left:
+  `gxoled_app/src/go_bridge.rs` reads the whole 4 MB EXE on every start of a source and replaces the extracted copy by
+  remove-then-rename (a locked old copy or a virus scanner can make an update fail).
 - **Third-party notices** list crates by licence; they do not reproduce each crate's own copyright line (a generated `cargo about`
   bundle would).
+
+## Widgets, visualizer and the rest of v0.7.0
+
+- **The visualizer follows the media session, not the sound.** It shows while Windows reports a media session as
+  *playing* (as *Show media metadata* does). Sound without such a session (games, calls, some players) shows no
+  visualizer; a paused player that keeps the session "playing" keeps it on. The capture is the default output device.
+- **Webcam Mirror:** cameras are chosen by number (1 – 3 in Windows' order), without their names; the rate is fixed at
+  15 pictures per second; the conversion to RGB32 is done by Media Foundation in software, which costs some CPU on large
+  camera modes (GxOled does not pick a smaller mode). A camera that is already used exclusively by another program, or
+  blocked by Windows' camera privacy setting, cannot be opened (one message, back to the clock).
+- **Screen Mirror** uses GDI capture (SteelClock's code): protected video shows black; at 30 captures per second on a
+  4K display it is noticeably busier than at 10 – 15.
+- **Classic settings window:** has Hacker Code (profile list) but not the Widgets page or the visualizer switch (they are
+  in the modern window and the tray).
+- **Waiting for the base station:** *Start with Windows* now reacts at once, but other switches that need the device
+  (brightness, screen shift, GIF start / stop …) are still queued until the base station is found, as in v0.6.2.
+- **Sample GIF:** supplied by the maintainer; its origin and licence are not documented in the repository.
+- **Not in this release:** third-party plugin packages that add new effects without rebuilding GxOled, data providers
+  and system monitors (CPU, GPU, memory, network, disk), and a profile / plugin manager. See `docs/WIDGETS.md`.
 
 ## Release page
 
@@ -186,7 +207,8 @@ Everything on this page and in the changelog was compiled and unit-tested (Linux
 a SteelSeries base station. Specifically **not** verified: how the new icons look in the tray, taskbar, title bars and Explorer (125 – 200 %
 scaling included); the red tray icon and its tooltip when the DAC is unplugged; GIF and animation speed on the real OLED (the figures come
 from a model of the render loop); the supervised Go helper with a bad profile; the *Start with Windows* repair; the minimised-window
-behaviour; the movement of the two fixed clock styles on the real panel; file dialogs, DPI changes between monitors, DWM caption colours and the
+behaviour; the movement of the two fixed clock styles on the real panel; v0.7.0's visualizer with real music, the screen and webcam
+mirrors on a real desktop and camera, the welcome GIF on a first start and the *Start with Windows* switch through a real sign-in; file dialogs, DPI changes between monitors, DWM caption colours and the
 native text control on a real desktop; the Nova Elite (`2244`, unofficial) and the Windows information-collection writes; the OSD hand-off
 timing. GGIF-Studio's own repository could not be fetched during the audit, so "faithful to GGIF-Studio" rests on the documented option set
 and algorithm, not on a line-by-line comparison.

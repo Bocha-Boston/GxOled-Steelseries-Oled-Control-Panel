@@ -1,36 +1,102 @@
-// GxOled Go animation renderer. The upstream widget implementations are intentionally
-// retained as Go code. This process NEVER talks to the SteelSeries device.
-// Stdout is ONLY successive 1024-byte monochrome 128x64 frames in SteelClock's
-// MSB-first pixel order. Stderr carries diagnostics.
+// GxOled Go renderer. The upstream SteelClock widget implementations are retained as Go code and found
+// through their registry (every widget package registers its type in init); this file only selects a
+// profile, validates it, composites the widgets and writes frames. The process NEVER talks to the
+// SteelSeries device: GxOled (Rust) owns the HID connection, brightness and the volume-screen handoff.
+//
+// Stdout is ONLY successive 1024-byte monochrome 128x64 frames in SteelClock's MSB-first pixel order
+// (row-major, bit 7 of byte 0 is the top-left pixel). This is the helper's IPC format, not the device's
+// HID report format: the host converts it. Stderr carries diagnostics.
 package main
 
 import (
 	"bufio"
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"io"
+	"log"
 	"os"
+	"runtime"
+	"sort"
 	"time"
 
 	"github.com/pozitronik/steelclock-go/internal/bitmap"
 	"github.com/pozitronik/steelclock-go/internal/config"
 	"github.com/pozitronik/steelclock-go/internal/widget"
-	"github.com/pozitronik/steelclock-go/internal/widget/gameoflife"
-	"github.com/pozitronik/steelclock-go/internal/widget/hyperspace"
-	"github.com/pozitronik/steelclock-go/internal/widget/matrix"
-	"github.com/pozitronik/steelclock-go/internal/widget/starwarsintro"
+
+	// Widget packages register their types in init.
+	_ "github.com/pozitronik/steelclock-go/internal/widget/audiovisualizer"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/gameoflife"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/hackercode"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/hyperspace"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/matrix"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/screenmirror"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/starwarsintro"
 )
 
 //go:embed profiles/*.json
 var profiles embed.FS
 
-var names = map[string]string{
-	"matrix":     "matrix.json",
-	"hyperspace": "hyperspace.json",
-	"starwars":   "starwars_intro.json",
-	"life":       "game_of_life.json",
+const (
+	displayWidth  = 128
+	displayHeight = 64
+	frameBytes    = displayWidth * displayHeight / 8
+	// maxProfileBytes bounds every profile the helper reads (file or stdin).
+	maxProfileBytes = 65536
+	// maxWidgets bounds a layered profile.
+	maxWidgets = 8
+	// maxWidgetSide bounds the size of one widget (the canvas clips; this only limits allocations).
+	maxWidgetSide = 512
+)
+
+// builtin is one name the host may pass with --animation.
+type builtin struct {
+	// file is the embedded default profile.
+	file string
+	// main is the widget type the profile's first widget must have.
+	main string
+	// capture is true for the types that read the screen or the audio output. They run only when the host
+	// asks for exactly that name, never because an imported animation profile mentions them.
+	capture bool
+}
+
+var builtins = map[string]builtin{
+	"matrix":       {file: "matrix.json", main: "matrix"},
+	"hyperspace":   {file: "hyperspace.json", main: "hyperspace"},
+	"starwars":     {file: "starwars_intro.json", main: "starwars_intro"},
+	"life":         {file: "game_of_life.json", main: "game_of_life"},
+	"hacker":       {file: "hacker_code.json", main: "hacker_code"},
+	"visualizer":   {file: "audio_visualizer.json", main: "audio_visualizer", capture: true},
+	"screenmirror": {file: "screen_mirror.json", main: "screen_mirror", capture: true},
+}
+
+// visualTypes may appear in any profile (they draw procedurally and read nothing from the system).
+var visualTypes = map[string]bool{
+	"matrix":         true,
+	"hyperspace":     true,
+	"starwars_intro": true,
+	"game_of_life":   true,
+	"hacker_code":    true,
+}
+
+// legacyTypes keep the exact behaviour of GxOled up to v0.6.2: their profiles are used as written, without
+// the upstream defaults the newer types get.
+var legacyTypes = map[string]bool{
+	"matrix":         true,
+	"hyperspace":     true,
+	"starwars_intro": true,
+	"game_of_life":   true,
+}
+
+// source says where the profile comes from.
+type source struct {
+	file  string    // --profile-file
+	stdin io.Reader // --profile-stdin
 }
 
 func run(name string, maxFrames int, output io.Writer) error {
@@ -38,71 +104,246 @@ func run(name string, maxFrames int, output io.Writer) error {
 }
 
 func runWithProfile(name string, maxFrames int, output io.Writer, file string) error {
-	filename, exists := names[name]
-	if !exists {
-		return fmt.Errorf("unknown animation %q", name)
-	}
-	data, err := profiles.ReadFile("profiles/" + filename)
-	if file != "" {
-		stat, statErr := os.Stat(file)
-		if statErr != nil {
-			return statErr
-		}
-		if stat.Size() > 65536 {
-			return fmt.Errorf("profile file is too large")
-		}
-		data, err = os.ReadFile(file)
-	}
+	return runFrom(name, maxFrames, output, source{file: file})
+}
+
+// readLimited reads at most maxProfileBytes from r and fails on anything longer.
+func readLimited(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxProfileBytes+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if len(data) > maxProfileBytes {
+		return nil, fmt.Errorf("profile file is too large")
+	}
+	return data, nil
+}
+
+// loadProfile returns the profile text for name from the chosen source.
+func loadProfile(name string, src source) ([]byte, builtin, error) {
+	b, exists := builtins[name]
+	if !exists {
+		return nil, b, fmt.Errorf("unknown animation %q", name)
+	}
+	switch {
+	case src.stdin != nil:
+		data, err := readLimited(src.stdin)
+		return data, b, err
+	case src.file != "":
+		stat, err := os.Stat(src.file)
+		if err != nil {
+			return nil, b, err
+		}
+		if stat.Size() > maxProfileBytes {
+			return nil, b, fmt.Errorf("profile file is too large")
+		}
+		f, err := os.Open(src.file)
+		if err != nil {
+			return nil, b, err
+		}
+		defer f.Close()
+		data, err := readLimited(f)
+		return data, b, err
+	default:
+		data, err := profiles.ReadFile("profiles/" + b.file)
+		return data, b, err
+	}
+}
+
+// parseProfile decodes and validates a profile for the built-in name it is used with.
+func parseProfile(data []byte, b builtin) (*config.Config, []config.WidgetConfig, error) {
 	var conf config.Config
 	if err := json.Unmarshal(data, &conf); err != nil {
-		return err
+		return nil, nil, err
 	}
-	if len(conf.Widgets) != 1 || conf.Display.Width != 128 || conf.Display.Height != 64 || conf.RefreshRateMs < 10 || conf.RefreshRateMs > 1000 || conf.Widgets[0].Type != cfgType(name) {
-		return fmt.Errorf("invalid 128x64 source profile")
+	if conf.Display.Width != displayWidth || conf.Display.Height != displayHeight || conf.RefreshRateMs < 10 || conf.RefreshRateMs > 1000 {
+		return nil, nil, fmt.Errorf("invalid 128x64 source profile")
 	}
-	cfg := conf.Widgets[0]
-	var w widget.Widget
-	switch name {
-	case "matrix":
-		w, err = matrix.New(cfg)
-	case "hyperspace":
-		w, err = hyperspace.New(cfg)
-	case "starwars":
-		w, err = starwarsintro.New(cfg)
-	case "life":
-		w, err = gameoflife.New(cfg)
+	if len(conf.Widgets) == 0 || len(conf.Widgets) > maxWidgets {
+		return nil, nil, fmt.Errorf("a profile needs 1 to %d widgets", maxWidgets)
 	}
+	if conf.Widgets[0].Type != b.main {
+		return nil, nil, fmt.Errorf("invalid 128x64 source profile: the first widget must be %q", b.main)
+	}
+	var enabled []config.WidgetConfig
+	for i := range conf.Widgets {
+		w := conf.Widgets[i]
+		if _, ok := widget.Lookup(w.Type); !ok {
+			return nil, nil, fmt.Errorf("widget %d: unknown type %q", i+1, w.Type)
+		}
+		if !visualTypes[w.Type] && !(b.capture && w.Type == b.main) {
+			return nil, nil, fmt.Errorf("widget %d: type %q is not allowed in this profile", i+1, w.Type)
+		}
+		p := w.Position
+		if p.W < 1 || p.H < 1 || p.W > maxWidgetSide || p.H > maxWidgetSide ||
+			p.X < -maxWidgetSide || p.Y < -maxWidgetSide || p.X > maxWidgetSide || p.Y > maxWidgetSide {
+			return nil, nil, fmt.Errorf("widget %d: position out of range", i+1)
+		}
+		if !w.IsEnabled() {
+			continue
+		}
+		if !legacyTypes[w.Type] {
+			config.ApplyWidgetDefaults(&w)
+		}
+		w.ID = fmt.Sprintf("%s_%d", w.Type, i)
+		enabled = append(enabled, w)
+	}
+	if len(enabled) == 0 {
+		return nil, nil, fmt.Errorf("every widget of the profile is disabled")
+	}
+	return &conf, enabled, nil
+}
+
+// layer is one created widget in drawing order.
+type layer struct {
+	w     widget.Widget
+	order int
+}
+
+func createWidgets(cfgs []config.WidgetConfig) ([]layer, error) {
+	layers := make([]layer, 0, len(cfgs))
+	for i, cfg := range cfgs {
+		constructor, _ := widget.Lookup(cfg.Type)
+		w, err := constructor(cfg)
+		if err != nil {
+			stopAll(layers)
+			return nil, fmt.Errorf("%s: %w", cfg.Type, err)
+		}
+		if w == nil {
+			stopAll(layers)
+			return nil, fmt.Errorf("%s: no widget was created", cfg.Type)
+		}
+		layers = append(layers, layer{w: w, order: i})
+	}
+	sortByZ(layers)
+	return layers, nil
+}
+
+// sortByZ puts lower z first; equal z keeps the profile order (as the upstream layout manager does).
+func sortByZ(layers []layer) {
+	sort.SliceStable(layers, func(a, b int) bool {
+		return layers[a].w.GetPosition().Z < layers[b].w.GetPosition().Z
+	})
+}
+
+func stopAll(layers []layer) {
+	for _, l := range layers {
+		widget.StopWidget(l.w)
+	}
+}
+
+// composite draws the rendered widgets onto canvas in z-order, clipped to the canvas. A widget whose style
+// background is -1 is transparent: its background pixels leave the layers below visible.
+func composite(canvas *image.Gray, background uint8, layers []layer) error {
+	for i := range canvas.Pix {
+		canvas.Pix[i] = background
+	}
+	for _, l := range layers {
+		img, err := l.w.Render()
+		if err != nil {
+			return fmt.Errorf("%s: %w", l.w.Name(), err)
+		}
+		if img == nil {
+			continue // hidden (auto-hide)
+		}
+		pos := l.w.GetPosition()
+		if l.w.GetStyle().Background == -1 {
+			compositeTransparent(canvas, img, pos)
+			continue
+		}
+		dest := image.Rect(pos.X, pos.Y, pos.X+pos.W, pos.Y+pos.H)
+		draw.Draw(canvas, dest, img, img.Bounds().Min, draw.Over)
+	}
+	return nil
+}
+
+// compositeTransparent copies the non-black pixels of img to canvas at pos (clipped).
+func compositeTransparent(canvas *image.Gray, img image.Image, pos config.PositionConfig) {
+	b := img.Bounds()
+	cb := canvas.Bounds()
+	for y := 0; y < b.Dy() && y < pos.H; y++ {
+		dy := pos.Y + y
+		if dy < cb.Min.Y || dy >= cb.Max.Y {
+			continue
+		}
+		for x := 0; x < b.Dx() && x < pos.W; x++ {
+			dx := pos.X + x
+			if dx < cb.Min.X || dx >= cb.Max.X {
+				continue
+			}
+			r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			gray := uint8(((299*r + 587*g + 114*bl) / 1000) >> 8)
+			if gray != 0 {
+				canvas.SetGray(dx, dy, color.Gray{Y: gray})
+			}
+		}
+	}
+}
+
+// frameOf returns the image of one frame: the composite of all layers, or the single legacy widget's image.
+func frameOf(canvas *image.Gray, background uint8, layers []layer, legacySingle bool) (image.Image, error) {
+	if legacySingle {
+		img, err := layers[0].w.Render()
+		if err != nil {
+			return nil, err
+		}
+		if img == nil {
+			return nil, fmt.Errorf("widget returned nil image")
+		}
+		return img, nil
+	}
+	if err := composite(canvas, background, layers); err != nil {
+		return nil, err
+	}
+	return canvas, nil
+}
+
+func runFrom(name string, maxFrames int, output io.Writer, src source) error {
+	data, b, err := loadProfile(name, src)
 	if err != nil {
 		return err
 	}
-	defer widget.StopWidget(w)
+	conf, cfgs, err := parseProfile(data, b)
+	if err != nil {
+		return err
+	}
+	layers, err := createWidgets(cfgs)
+	if err != nil {
+		return err
+	}
+	defer stopAll(layers)
 
 	interval := time.Duration(conf.RefreshRateMs) * time.Millisecond
-	if interval < 10*time.Millisecond {
-		interval = 33 * time.Millisecond
-	}
-	// The original SteelClock updater runs at the selected profile rate.
+	// The original SteelClock updater runs at the selected profile rate. Every widget is updated once per
+	// frame, as GxOled always did for its animations.
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	writer := bufio.NewWriterSize(output, 4096)
-	var buffer = make([]byte, 1024)
+	canvas := image.NewGray(image.Rect(0, 0, displayWidth, displayHeight))
+	background := uint8(0)
+	if conf.Display.Background > 0 && conf.Display.Background <= 255 {
+		background = uint8(conf.Display.Background)
+	}
+	buffer := make([]byte, frameBytes)
+	// A profile of one of the first four effects with a single widget takes exactly the path it took up to
+	// v0.6.2 (the widget's own image, scaled to the screen by ImageToBytes if it is not 128x64).
+	legacySingle := len(layers) == 1 && legacyTypes[cfgs[0].Type]
 	for frame := 0; maxFrames == 0 || frame < maxFrames; frame++ {
-		if err := w.Update(); err != nil {
-			return err
+		for _, l := range layers {
+			if err := l.w.Update(); err != nil {
+				return fmt.Errorf("%s: %w", l.w.Name(), err)
+			}
 		}
-		img, err := w.Render()
+		frameImage, err := frameOf(canvas, background, layers, legacySingle)
 		if err != nil {
 			return err
 		}
-		if img == nil {
-			return fmt.Errorf("widget returned nil image")
-		}
-		mono, err := bitmap.ImageToBytes(img, 128, 64, buffer)
+		mono, err := bitmap.ImageToBytes(frameImage, displayWidth, displayHeight, buffer)
 		if err != nil {
 			return err
+		}
+		if len(mono) != frameBytes {
+			return fmt.Errorf("frame has %d bytes, expected %d", len(mono), frameBytes)
 		}
 		if _, err := writer.Write(mono); err != nil {
 			return err
@@ -117,23 +358,24 @@ func runWithProfile(name string, maxFrames int, output io.Writer, file string) e
 	return nil
 }
 
-func cfgType(name string) string {
-	switch name {
-	case "starwars":
-		return "starwars_intro"
-	case "life":
-		return "game_of_life"
-	default:
-		return name
-	}
-}
-
 func main() {
-	profile := flag.String("animation", "", "matrix, hyperspace, starwars, or life")
+	// COM (audio capture) is per OS thread: widgets are created, updated and stopped on this one.
+	runtime.LockOSThread()
+	log.SetOutput(os.Stderr)
+	animation := flag.String("animation", "", "matrix, hyperspace, starwars, life, hacker, visualizer or screenmirror")
 	frames := flag.Int("frames", 0, "number of frames (0 = run until stopped)")
 	custom := flag.String("profile-file", "", "user-customized 128x64 profile JSON")
+	fromStdin := flag.Bool("profile-stdin", false, "read the 128x64 profile JSON from standard input")
 	flag.Parse()
-	if err := runWithProfile(*profile, *frames, os.Stdout, *custom); err != nil {
+	src := source{file: *custom}
+	if *fromStdin {
+		if *custom != "" {
+			fmt.Fprintln(os.Stderr, errors.New("use either --profile-file or --profile-stdin"))
+			os.Exit(2)
+		}
+		src = source{stdin: os.Stdin}
+	}
+	if err := runFrom(*animation, *frames, os.Stdout, src); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
