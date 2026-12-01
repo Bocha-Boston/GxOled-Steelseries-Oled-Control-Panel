@@ -67,30 +67,36 @@ impl OSFeatures for OSImpl {
 fn timeline(session: &windows::Media::Control::GlobalSystemMediaTransportControlsSession) -> anyhow::Result<Option<Timeline>> {
     let props = session.GetTimelineProperties()?;
     // TimeSpan / DateTime count 100 ns ticks; DateTime counts from 1601-01-01 UTC.
+    // Players report any values: checked arithmetic only (a panic here would stop the main loop).
     let start = props.StartTime()?.Duration;
     let end = props.EndTime()?.Duration;
-    let mut position = props.Position()?.Duration - start;
-    let duration = end - start;
+    let (Some(mut position), Some(duration)) =
+        (props.Position()?.Duration.checked_sub(start), end.checked_sub(start))
+    else {
+        return Ok(None);
+    };
     if duration <= 0 {
         return Ok(None);
     }
+    // No rate reported means normal speed; 0 (buffering, stalled) means the position stands still.
     let rate = session
         .GetPlaybackInfo()
         .and_then(|i| i.PlaybackRate())
         .and_then(|r| r.Value())
         .ok()
-        .filter(|r| r.is_finite() && *r > 0.0)
-        .unwrap_or(1.0);
+        .filter(|r| r.is_finite() && *r >= 0.0)
+        .unwrap_or(1.0)
+        .min(16.0);
     const UNIX_EPOCH_AS_FILETIME_TICKS: i64 = 116_444_736_000_000_000;
     if let Ok(updated) = props.LastUpdatedTime() {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as i64 / 100 + UNIX_EPOCH_AS_FILETIME_TICKS)
+            .map(|d| (d.as_nanos() / 100) as i64 + UNIX_EPOCH_AS_FILETIME_TICKS)
             .unwrap_or(0);
-        let since = now - updated.UniversalTime;
+        let since = now.checked_sub(updated.UniversalTime).unwrap_or(-1);
         // Only a plausible gap (some players report 0 or a date in the future).
         if updated.UniversalTime > UNIX_EPOCH_AS_FILETIME_TICKS && since > 0 && since < 864_000_000_000 {
-            position += (since as f64 * rate) as i64;
+            position = position.saturating_add((since as f64 * rate) as i64);
         }
     }
     let position = position.clamp(0, duration);

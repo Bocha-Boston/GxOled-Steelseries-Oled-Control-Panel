@@ -21,7 +21,9 @@ pub enum Source {
     ScreenMirror(ScreenMirrorSettings),
     Webcam(WebcamSettings),
     Monitor(MonitorSettings),
-    Calculator(CalculatorSettings),
+    /// The keyboard settings that need a restart (the Ctrl+Insert hot key does not: it lives in the main loop) and
+    /// the decimal comma (Turkish).
+    Calculator(CalculatorSettings, bool),
 }
 
 impl Source {
@@ -33,7 +35,7 @@ impl Source {
             Source::ScreenMirror(_) => if turkish { "Ekran yansıtma" } else { "Screen Mirror" },
             Source::Webcam(_) => if turkish { "Webcam yansıtma" } else { "Webcam Mirror" },
             Source::Monitor(_) => if turkish { "Sistem monitörü" } else { "System Monitor" },
-            Source::Calculator(_) => if turkish { "Hesap makinesi" } else { "Calculator" },
+            Source::Calculator(..) => if turkish { "Hesap makinesi" } else { "Calculator" },
         }
     }
 }
@@ -46,7 +48,10 @@ pub fn desired(config: &Config, visualizer: bool) -> Option<Source> {
             WidgetKind::ScreenMirror => Source::ScreenMirror(config.screen_mirror),
             WidgetKind::WebcamMirror => Source::Webcam(config.webcam_mirror),
             WidgetKind::SystemMonitor => Source::Monitor(config.monitor),
-            WidgetKind::Calculator => Source::Calculator(config.calculator),
+            WidgetKind::Calculator => Source::Calculator(
+                CalculatorSettings { hotkey: false, ..config.calculator },
+                config.language == crate::ConfigLanguage::Turkish,
+            ),
         });
     }
     if let Some(animation) = config.go_animation {
@@ -85,7 +90,7 @@ impl Feed {
                 StartError { message: format!("{e:#}"), permanent }
             }),
             Source::Monitor(settings) => native::Runner::monitor(*settings).map(Feed::Native).map_err(transient),
-            Source::Calculator(settings) => native::Runner::calculator(*settings, turkish).map(Feed::Native).map_err(transient),
+            Source::Calculator(settings, comma) => native::Runner::calculator(*settings, *comma).map(Feed::Native).map_err(transient),
         }
     }
 
@@ -135,7 +140,15 @@ mod tests {
         c.widget = Some(WidgetKind::SystemMonitor);
         assert_eq!(desired(&c, true), Some(Source::Monitor(c.monitor)));
         c.widget = Some(WidgetKind::Calculator);
-        assert_eq!(desired(&c, true), Some(Source::Calculator(c.calculator)));
+        assert_eq!(desired(&c, true), Some(Source::Calculator(c.calculator, false)));
+        // The hot key does not restart the calculator; the language does (decimal comma).
+        let before = desired(&c, true);
+        c.calculator.hotkey = !c.calculator.hotkey;
+        assert_eq!(desired(&c, true), before);
+        c.calculator.capture_numpad = !c.calculator.capture_numpad;
+        assert_ne!(desired(&c, true), before);
+        c.language = crate::ConfigLanguage::Turkish;
+        assert!(matches!(desired(&c, true), Some(Source::Calculator(_, true))));
     }
 
     #[test]

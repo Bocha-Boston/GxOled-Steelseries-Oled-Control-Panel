@@ -1445,7 +1445,9 @@ fn apply_profile_edit(reset: bool) {
     };
     // A built-in whose first widget changed becomes a profile of the user's (the built-in stays as it is).
     let in_custom = custom_directory().is_some_and(|d| target.starts_with(d));
-    let (animation, target) = if !in_custom && !reset && kind != animation {
+    // Compare with the built-in's own first widget: clock, CPU … presets are "custom" kinds, Matrix + Clock is Matrix.
+    let builtin_kind = crate::profiles::kind_of(&serde_json::from_str(profile_default(animation)).unwrap_or_default());
+    let (animation, target) = if !in_custom && !reset && kind != builtin_kind {
         match unique_profile_name() {
             Some((_, path)) => (kind, path),
             None => {profile_error("GxOled", "Unable to allocate a custom profile filename"); return;}

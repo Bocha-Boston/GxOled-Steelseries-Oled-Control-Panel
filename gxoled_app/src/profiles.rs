@@ -187,9 +187,14 @@ pub fn validate(text: &str) -> Result<GoAnimation, String> {
         }
         // A font is a name (internal or a Windows font), never a path: a UNC path would make Windows contact
         // another computer. The Go helper refuses the same.
-        if let Some(font) = w["text"]["font"].as_str().filter(|f| !plain_font_name(f)) {
+        // "" is the default font, as in the helper.
+        if let Some(font) = w["text"]["font"].as_str().filter(|f| !f.is_empty() && !plain_font_name(f)) {
             return Err(format!("Font '{font}' must be a font name, not a path"));
         }
+    }
+    // The helper skips widgets with "enabled": false and refuses a profile with nothing left.
+    if widgets.iter().all(|w| w["enabled"].as_bool() == Some(false)) {
+        return Err("Every widget of the profile is disabled (\"enabled\": false)".into());
     }
     Ok(kind_of(&value))
 }
@@ -303,7 +308,8 @@ pub fn with_name(text: &str, name: &str) -> String {
     }
 }
 
-/// Byte range of the string literal that is the value of the top-level "config_name" key.
+/// Byte range of the value of the top-level "config_name" key (a string, or whatever else stands there: `null`,
+/// a number …, so that it can be replaced). A "config_name" that is a value, not a key, is passed over.
 fn config_name_value_span(text: &str) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
     let (mut depth, mut i) = (0i32, 0usize);
@@ -319,17 +325,13 @@ fn config_name_value_span(text: &str) -> Option<(usize, usize)> {
                     while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                         j += 1;
                     }
-                    if bytes.get(j) != Some(&b':') {
-                        return None;
-                    }
-                    j += 1;
-                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    if bytes.get(j) == Some(&b':') {
                         j += 1;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        return Some((j, value_end(bytes, j)?));
                     }
-                    if bytes.get(j) != Some(&b'"') {
-                        return None;
-                    }
-                    return Some((j, string_end(bytes, j)? + 1));
                 }
                 i = end;
             }
@@ -338,6 +340,38 @@ fn config_name_value_span(text: &str) -> Option<(usize, usize)> {
         i += 1;
     }
     None
+}
+
+/// End (exclusive) of the JSON value that starts at `start`.
+fn value_end(bytes: &[u8], start: usize) -> Option<usize> {
+    match *bytes.get(start)? {
+        b'"' => Some(string_end(bytes, start)? + 1),
+        b'{' | b'[' => {
+            let (mut depth, mut j) = (0i32, start);
+            while j < bytes.len() {
+                match bytes[j] {
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(j + 1);
+                        }
+                    }
+                    b'"' => j = string_end(bytes, j)?,
+                    _ => {}
+                }
+                j += 1;
+            }
+            None
+        }
+        _ => {
+            let len = bytes[start..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.'))
+                .count();
+            (len > 0).then_some(start + len)
+        }
+    }
 }
 
 /// Index of the closing quote of the JSON string that starts at `start`.
@@ -437,6 +471,17 @@ mod tests {
             Ok(GoAnimation::Fire)
         );
         assert_eq!(validate(&profile(vec![w("cpu")])), Ok(GoAnimation::Custom));
+        let off = |ty: &str| {
+            let mut v = w(ty);
+            v["enabled"] = Value::from(false);
+            v
+        };
+        assert!(validate(&profile(vec![off("clock"), off("cpu")])).unwrap_err().contains("disabled"));
+        assert!(validate(&profile(vec![off("clock"), w("cpu")])).is_ok());
+        let default_font = serde_json::json!({"refresh_rate_ms": 100, "display": {"width": 128, "height": 64},
+            "widgets": [{"type": "clock", "position": {"w": 128, "h": 64}, "text": {"font": ""}}]})
+        .to_string();
+        assert!(validate(&default_font).is_ok(), "an empty font is the default font");
     }
 
     #[test]
@@ -500,5 +545,15 @@ mod tests {
             "{out}"
         );
         assert!(serde_json::from_str::<Value>(&out).is_ok());
+        // "config_name" as a value comes first; the key after it is the one renamed.
+        let value_first = "{\"description\": \"config_name\", \"config_name\": \"Old\"}";
+        assert_eq!(name_of(&with_name(value_first, "New")).as_deref(), Some("New"));
+        assert_eq!(with_name(value_first, "New"), "{\"description\": \"config_name\", \"config_name\": \"New\"}");
+        // A name that is not a string (null, a number, an object) is replaced, never doubled.
+        for v in ["null", "42", "-1.5e3", "true", "{\"a\": [1, \"}\"]}", "[]"] {
+            let text = format!("{{\"config_name\": {v}, \"widgets\": []}}");
+            let out = with_name(&text, "N");
+            assert_eq!(out, "{\"config_name\": \"N\", \"widgets\": []}", "{v}");
+        }
     }
 }

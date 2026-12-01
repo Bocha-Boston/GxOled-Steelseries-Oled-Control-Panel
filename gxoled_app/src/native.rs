@@ -110,7 +110,15 @@ impl Drop for Runner {
         // Drain so a producer blocked on a full channel can see the flag.
         while self.frames.try_recv().is_ok() {}
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            // The main loop drops the runner: wait a little for the thread, never for a sensor call that hangs (a
+            // driver in NVML or PDH, a slow web server). A thread left behind ends after that call, on the flag.
+            let until = std::time::Instant::now() + Duration::from_millis(500);
+            while !t.is_finished() && std::time::Instant::now() < until {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            }
         }
     }
 }

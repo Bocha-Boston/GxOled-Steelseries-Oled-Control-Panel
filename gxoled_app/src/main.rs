@@ -1543,7 +1543,10 @@ enum MenuEvent {
     SetVolumeOsdHold(u32),
     #[cfg(target_os = "windows")]
     ToggleStartup,
-    GifSelected(PathBuf),
+    /// A GIF to load: from the file picker (`None`, keeps the current settings), from a project (its settings) or the
+    /// sample put back by GIF Studio's Remove (its settings, preview paused: `true`). The event carries all of it, so
+    /// two quick selections cannot swap their settings.
+    GifSelected(PathBuf, Option<gxoled_studio::Settings>, bool),
     ToggleAnimation,
     /// Media page / tray: the audio visualizer on or off.
     #[cfg(target_os = "windows")]
@@ -1630,7 +1633,7 @@ fn start_gif_file_picker(tx: &mpsc::Sender<MenuEvent>) {
                 .pick_file();
 
             if let Some(path) = path {
-                let _ = tx.send(MenuEvent::GifSelected(path));
+                let _ = tx.send(MenuEvent::GifSelected(path, None, false));
             }
         });
 
@@ -2236,10 +2239,6 @@ fn main() {
     let mut studio_ui = StudioUi::new();
     #[cfg(target_os = "windows")]
     let mut studio_apply_due: Option<Instant> = None;
-    let mut pending_project_settings: Option<gxoled_studio::Settings> = None;
-    // GIF Studio's "Remove" put the sample back: its preview starts paused.
-    #[cfg(target_os = "windows")]
-    let mut pending_sample_paused = false;
     let mut last_clock_shift_minute: Option<i64> = None;
     let mut clock_offset: (isize, isize) = (0, 0);
     let mut last_clock_rect: Option<ClockRect> = None;
@@ -2646,9 +2645,7 @@ fn main() {
                             // The loaded GIF goes (and stops if it plays on the OLED); the sample comes back with
                             // "Cover", paused, exactly as GxOled first showed it.
                             Some(sample) => {
-                                pending_project_settings = Some(sample_settings());
-                                pending_sample_paused = true;
-                                let _ = menu_tx.send(MenuEvent::GifSelected(sample));
+                                let _ = menu_tx.send(MenuEvent::GifSelected(sample, Some(sample_settings()), true));
                             }
                             None => studio_ui.say(say(&config, "The sample GIF could not be written.", "Örnek GIF yazılamadı.").to_owned(), false),
                         },
@@ -2679,8 +2676,7 @@ fn main() {
                     match opened {
                         Ok(project) => {
                             // GifSelected loads the GIF and applies the project's settings.
-                            pending_project_settings = Some(project.settings);
-                            let _ = menu_tx.send(MenuEvent::GifSelected(project.source));
+                            let _ = menu_tx.send(MenuEvent::GifSelected(project.source, Some(project.settings), false));
                         }
                         Err(error) => studio_ui.say(
                             format!("{} {error}", say(&config, "Could not open the project:", "Proje açılamadı:")),
@@ -2853,9 +2849,11 @@ fn main() {
                     change_startup(&mut config, wanted, tm_startup_check);
                     config_updated = true;
                 }
-                MenuEvent::GifSelected(path) => {
+                MenuEvent::GifSelected(path, project_settings, sample_paused) => {
                     // A project brings its own settings; a plain GIF keeps the current ones (trim is per GIF).
-                    let settings = pending_project_settings.take().unwrap_or_else(|| {
+                    #[cfg(not(target_os = "windows"))]
+                    let _ = sample_paused;
+                    let settings = project_settings.unwrap_or_else(|| {
                         let mut s = config.animation_settings;
                         s.trim_start = 0;
                         s.trim_end = None;
@@ -2879,7 +2877,7 @@ fn main() {
                             }
                             #[cfg(target_os = "windows")]
                             {
-                                if std::mem::take(&mut pending_sample_paused) {
+                                if sample_paused {
                                     studio_ui.sample_back();
                                 } else {
                                     studio_ui.new_gif();
@@ -2892,10 +2890,6 @@ fn main() {
                             force_redraw = true;
                         }
                         Err(error) => {
-                            #[cfg(target_os = "windows")]
-                            {
-                                pending_sample_paused = false;
-                            }
                             MessageDialog::new()
                                 .set_level(MessageLevel::Error)
                                 .set_title("GxOled")
@@ -2995,7 +2989,7 @@ fn main() {
                     let widget_running = go_runner.as_ref().is_some_and(|(s, _)| {
                         matches!(
                             s,
-                            sources::Source::ScreenMirror(_) | sources::Source::Webcam(_) | sources::Source::Monitor(_) | sources::Source::Calculator(_)
+                            sources::Source::ScreenMirror(_) | sources::Source::Webcam(_) | sources::Source::Monitor(_) | sources::Source::Calculator(..)
                         )
                     });
                     if wanted.is_some() || widget_running {
@@ -3116,6 +3110,21 @@ fn main() {
         if config.calculator.hotkey != calc_hotkey_setting {
             calc_hotkey_setting = config.calculator.hotkey;
             _calc_hotkey = if calc_hotkey_setting { calc_input::Hotkey::start(menu_tx.clone()) } else { None };
+            if calc_hotkey_setting && _calc_hotkey.is_none() {
+                // Another program owns Ctrl+Insert: say so and show the switch as it really is (off).
+                config.calculator.hotkey = false;
+                calc_hotkey_setting = false;
+                save_config(&config);
+                MessageDialog::new()
+                    .set_level(MessageLevel::Warning)
+                    .set_title("GxOled Widgets")
+                    .set_description(say(
+                        &config,
+                        "Ctrl+Insert is already used by another program, so it cannot start the calculator. The switch was turned off.",
+                        "Ctrl+Insert başka bir program tarafından kullanılıyor, bu yüzden hesap makinesini başlatamaz. Anahtar kapatıldı.",
+                    ))
+                    .show();
+            }
         }
 
         #[cfg(target_os = "windows")]
@@ -3195,7 +3204,7 @@ fn main() {
                     Some(sources::Source::ScreenMirror(_))
                     | Some(sources::Source::Webcam(_))
                     | Some(sources::Source::Monitor(_))
-                    | Some(sources::Source::Calculator(_)) => (
+                    | Some(sources::Source::Calculator(..)) => (
                         "GxOled Widgets",
                         say(&config, "The widget could not run, so GxOled went back to the clock.", "Eklenti çalışamadı, bu yüzden GxOled saate döndü."),
                     ),
@@ -3218,7 +3227,7 @@ fn main() {
                     Some(sources::Source::ScreenMirror(_))
                     | Some(sources::Source::Webcam(_))
                     | Some(sources::Source::Monitor(_))
-                    | Some(sources::Source::Calculator(_)) => {
+                    | Some(sources::Source::Calculator(..)) => {
                         config.widget = None;
                         tm_widget_radio.update_checked(None);
                     }

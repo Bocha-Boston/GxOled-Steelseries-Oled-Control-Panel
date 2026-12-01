@@ -913,6 +913,10 @@ fn editor_apply(reset: bool) {
         (target, builtin)
     };
     let content = if builtin { content } else { crate::profiles::with_name(&content, &name) };
+    // The name can make a profile near the size limit too long: check again what is written.
+    if let Err(err) = classic::valid_profile_text(&content) {
+        return set_status(err, false);
+    }
     let written = if reset && builtin {
         // A built-in resets by removing the user's copy.
         match std::fs::remove_file(&target) {

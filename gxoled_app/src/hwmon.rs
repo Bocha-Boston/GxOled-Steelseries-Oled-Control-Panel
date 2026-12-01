@@ -87,8 +87,21 @@ mod rtss {
     pub const STALE_MS: u32 = 2000;
 }
 
-/// Frame rate of the foreground process (or else of the application measured last), from a copy of RTSS's
-/// shared memory. `now_ms` is `GetTickCount()`.
+/// How many bytes of RTSS's shared memory hold the application entries (they come after the OSD slots, which can
+/// be several MB in newer versions); `None` when the header is not RTSS's.
+pub fn rtss_extent(header: &[u8]) -> Option<usize> {
+    if u32_at(header, 0)? != rtss::SIGNATURE || u32_at(header, rtss::OFF_VERSION)? < rtss::MIN_VERSION {
+        return None;
+    }
+    let size = u32_at(header, rtss::OFF_ENTRY_SIZE)? as usize;
+    let offset = u32_at(header, rtss::OFF_ARR_OFFSET)? as usize;
+    let count = u32_at(header, rtss::OFF_ARR_SIZE)?.min(rtss::MAX_APPS) as usize;
+    offset.checked_add(count.checked_mul(size)?)
+}
+
+/// Frame rate of the foreground process, from a copy of RTSS's shared memory; `None` when the window in front is
+/// not one RTSS measures (RTSS also hooks browsers and chat apps, whose numbers would mislead on the desktop).
+/// `now_ms` is `GetTickCount()`.
 pub fn parse_rtss(mem: &[u8], foreground_pid: u32, now_ms: u32) -> Option<f32> {
     if u32_at(mem, 0)? != rtss::SIGNATURE || u32_at(mem, rtss::OFF_VERSION)? < rtss::MIN_VERSION {
         return None;
@@ -99,12 +112,14 @@ pub fn parse_rtss(mem: &[u8], foreground_pid: u32, now_ms: u32) -> Option<f32> {
     if size < rtss::ENTRY_FRAMES + 4 {
         return None;
     }
-    let mut best: Option<(bool, u32, f32)> = None; // (foreground, time1, fps)
+    if foreground_pid == 0 {
+        return None;
+    }
     for i in 0..count {
         let base = offset.checked_add(i.checked_mul(size)?)?;
         let Some(entry) = mem.get(base..base + size) else { break };
         let pid = u32_at(entry, rtss::ENTRY_PID)?;
-        if pid == 0 {
+        if pid != foreground_pid {
             continue;
         }
         let (t0, t1, frames) = (
@@ -116,15 +131,11 @@ pub fn parse_rtss(mem: &[u8], foreground_pid: u32, now_ms: u32) -> Option<f32> {
         if span == 0 || span > 10_000 || now_ms.wrapping_sub(t1) > rtss::STALE_MS + span {
             continue;
         }
-        let Some(fps) = sane(1000.0 * frames as f64 / span as f64, 0.5, 5000.0) else {
-            continue;
-        };
-        let fg = pid == foreground_pid;
-        if best.is_none_or(|(bfg, bt1, _)| (fg, t1) > (bfg, bt1)) {
-            best = Some((fg, t1, fps));
+        if let Some(fps) = sane(1000.0 * frames as f64 / span as f64, 0.5, 5000.0) {
+            return Some(fps);
         }
     }
-    best.map(|(_, _, fps)| fps)
+    None
 }
 
 // ───────────────────────── HWiNFO ─────────────────────────
@@ -262,7 +273,22 @@ fn lhm_number(s: &str) -> Option<f64> {
     t.replace(',', ".").parse().ok()
 }
 
+/// The body of an HTTP response whose status line says 200, else `None`.
+pub fn http_ok_body(response: &[u8]) -> Option<&[u8]> {
+    let line_end = response.windows(2).position(|w| w == b"\r\n")?;
+    let mut status = response[..line_end].split(|b| *b == b' ');
+    if !status.next()?.starts_with(b"HTTP/1.") || status.next()? != b"200" {
+        return None;
+    }
+    let start = response.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+    Some(&response[start..])
+}
+
 /// Readings from LibreHardwareMonitor's (or OpenHardwareMonitor's) `data.json` tree.
+///
+/// LibreHardwareMonitor names each sensor (`SensorId` "/amdcpu/0/temperature/2", `Type` "Temperature").
+/// OpenHardwareMonitor's tree has neither: there the hardware is known from its icon (`ImageURL` ".../cpu.png") and
+/// the kind from the group the sensor is in ("Temperatures", "Load", "Data"), and an equivalent id is made up.
 pub fn parse_lhm(json: &serde_json::Value) -> Option<Readings> {
     struct Sensor {
         id: String,
@@ -270,28 +296,61 @@ pub fn parse_lhm(json: &serde_json::Value) -> Option<Readings> {
         kind: String,
         value: f64,
     }
-    fn walk(node: &serde_json::Value, depth: usize, out: &mut Vec<Sensor>) {
+    fn hardware_of(node: &serde_json::Value) -> Option<&'static str> {
+        let icon = node.get("ImageURL")?.as_str()?.to_ascii_lowercase();
+        let file = icon.rsplit('/').next().unwrap_or("");
+        // Hardware icons; a group's icon (load.png, temperature.png …) keeps the hardware of its parent.
+        Some(match file {
+            "cpu.png" => "cpu",
+            "nvidia.png" | "ati.png" | "amd.png" | "gpu.png" => "gpu",
+            "ram.png" => "ram",
+            "mainboard.png" | "chip.png" | "hdd.png" | "nic.png" | "battery.png" | "computer.png" => "other",
+            _ => return None,
+        })
+    }
+    fn kind_of_group(text: &str) -> &'static str {
+        match text {
+            "Temperatures" => "Temperature",
+            "Load" => "Load",
+            "Data" => "Data",
+            _ => "",
+        }
+    }
+    fn walk(node: &serde_json::Value, depth: usize, hw: &str, group: &str, out: &mut Vec<Sensor>) {
         if depth > 16 || out.len() > 4096 {
             return;
         }
+        let text = node.get("Text").and_then(|v| v.as_str()).unwrap_or("");
         let id = node.get("SensorId").and_then(|v| v.as_str()).unwrap_or("");
         let value = node.get("Value").and_then(|v| v.as_str()).and_then(lhm_number);
-        if let (false, Some(value)) = (id.is_empty(), value) {
-            out.push(Sensor {
-                id: id.to_ascii_lowercase(),
-                text: node.get("Text").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
-                kind: node.get("Type").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
-                value,
-            });
+        let children = node.get("Children").and_then(|v| v.as_array()).filter(|c| !c.is_empty());
+        if let Some(value) = value {
+            if !id.is_empty() {
+                out.push(Sensor {
+                    id: id.to_ascii_lowercase(),
+                    text: text.to_owned(),
+                    kind: node.get("Type").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
+                    value,
+                });
+            } else if children.is_none() && !group.is_empty() && hw != "other" {
+                out.push(Sensor {
+                    id: format!("/{hw}/ohm"),
+                    text: text.to_owned(),
+                    kind: group.to_owned(),
+                    value,
+                });
+            }
         }
-        if let Some(children) = node.get("Children").and_then(|v| v.as_array()) {
+        if let Some(children) = children {
+            let hw = hardware_of(node).unwrap_or(hw);
+            let group = kind_of_group(text);
             for child in children {
-                walk(child, depth + 1, out);
+                walk(child, depth + 1, hw, group, out);
             }
         }
     }
     let mut sensors = Vec::new();
-    walk(json, 0, &mut sensors);
+    walk(json, 0, "other", "", &mut sensors);
     if sensors.is_empty() {
         return None;
     }
@@ -397,7 +456,8 @@ mod win {
         System::{
             LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
             Memory::{
-                FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualQuery,
+                FILE_MAP_READ, MEM_COMMIT, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, PAGE_GUARD,
+                PAGE_NOACCESS, UnmapViewOfFile, VirtualQuery,
             },
             Performance::{
                 PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
@@ -413,9 +473,11 @@ mod win {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// A read-only copy of a named shared memory, at most `limit` bytes (the size of the view, as Windows reports
-    /// it, bounds the copy, so a short mapping is never read past its end).
-    fn read_mapping(name: &str, limit: usize) -> Option<Vec<u8>> {
+    /// A read-only copy of a named shared memory, at most `limit` bytes, or fewer when `extent` reads from the
+    /// first bytes how many are needed. Only committed, readable pages are copied: the region Windows reports for
+    /// the view bounds the copy, so a short or partly reserved mapping (another program can create one under the
+    /// same name) is never read past its end.
+    fn read_mapping(name: &str, limit: usize, extent: Option<fn(&[u8]) -> Option<usize>>) -> Option<Vec<u8>> {
         unsafe {
             let handle = OpenFileMappingW(FILE_MAP_READ, 0, wide(name).as_ptr());
             if handle.is_null() {
@@ -426,11 +488,24 @@ mod win {
                 None
             } else {
                 let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
-                let ok = VirtualQuery(view.Value, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) != 0;
-                let len = if ok { info.RegionSize.min(limit) } else { 0 };
-                let copy = (len > 0).then(|| std::slice::from_raw_parts(view.Value as *const u8, len).to_vec());
+                let ok = VirtualQuery(view.Value, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) != 0
+                    && info.State == MEM_COMMIT
+                    && info.Protect & (PAGE_NOACCESS | PAGE_GUARD) == 0;
+                let mut len = if ok { info.RegionSize.min(limit) } else { 0 };
+                let copy = |n: usize| {
+                    // The other program writes while we copy: copy bytes, never form a slice over shared memory.
+                    let mut v = Vec::<u8>::with_capacity(n);
+                    std::ptr::copy_nonoverlapping(view.Value as *const u8, v.as_mut_ptr(), n);
+                    v.set_len(n);
+                    v
+                };
+                if let Some(extent) = extent.filter(|_| len > 0) {
+                    let header = copy(len.min(64));
+                    len = extent(&header).map_or(0, |need| need.min(len));
+                }
+                let result = (len > 0).then(|| copy(len));
                 UnmapViewOfFile(view);
-                copy
+                result
             };
             CloseHandle(handle);
             result
@@ -477,7 +552,8 @@ mod win {
         pid
     }
 
-    /// The NVIDIA management library of the installed driver.
+    /// The NVIDIA management library of the installed driver, loaded and initialised once per run (never unloaded:
+    /// NVML is meant to stay initialised, and a new System Monitor reuses it).
     struct Nvml {
         _lib: HMODULE,
         device: *mut core::ffi::c_void,
@@ -485,7 +561,17 @@ mod win {
         utilization: unsafe extern "C" fn(*mut core::ffi::c_void, *mut [u32; 2]) -> i32,
     }
 
+    // SAFETY: NVML's functions are thread-safe (NVML API reference, "Thread safety"); the handle is only passed to them.
+    unsafe impl Send for Nvml {}
+    unsafe impl Sync for Nvml {}
+
+    static NVML: std::sync::OnceLock<Option<Nvml>> = std::sync::OnceLock::new();
+
     impl Nvml {
+        fn get() -> Option<&'static Nvml> {
+            NVML.get_or_init(Nvml::load).as_ref()
+        }
+
         fn load() -> Option<Nvml> {
             unsafe {
                 // System32 only: a nvml.dll next to GxOled or in the current folder is never loaded.
@@ -582,13 +668,15 @@ mod win {
                 if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, items) != 0 {
                     return None;
                 }
-                let total: f64 = std::slice::from_raw_parts(items, count as usize)
+                // PDH_CSTATUS_VALID_DATA (0) and PDH_CSTATUS_NEW_DATA (1) are valid values.
+                let valid: Vec<f64> = std::slice::from_raw_parts(items, count as usize)
                     .iter()
-                    .filter(|i| i.FmtValue.CStatus == 0)
+                    .filter(|i| i.FmtValue.CStatus <= 1)
                     .map(|i| i.FmtValue.Anonymous.doubleValue)
-                    .filter(|v| v.is_finite() && *v > 0.0)
-                    .sum();
-                Some(total.clamp(0.0, 100.0) as f32)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .collect();
+                // No valid instance is "unknown" (--), not 0 %.
+                (!valid.is_empty()).then(|| valid.iter().sum::<f64>().clamp(0.0, 100.0) as f32)
             }
         }
     }
@@ -611,21 +699,28 @@ mod win {
         stream
             .write_all(b"GET /data.json HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
             .ok()?;
+        // One overall deadline: a server that sends slowly cannot keep the monitor thread busy.
+        let deadline = Instant::now() + Duration::from_millis(1500);
         let mut body = Vec::new();
-        stream.take(4 << 20).read_to_end(&mut body).ok()?;
-        let start = body.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
-        if !body.starts_with(b"HTTP/1.") || !body[..start].windows(4).any(|w| w == b" 200") {
-            return None;
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            if Instant::now() > deadline || body.len() > 4 << 20 {
+                return None;
+            }
+            match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => body.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
         }
-        serde_json::from_slice(&body[start..]).ok()
+        http_ok_body(&body).and_then(|json| serde_json::from_slice(json).ok())
     }
 
     /// Samples everything the settings allow, once a second.
     pub struct Monitor {
         settings: MonitorSettings,
         prev_cpu: Option<CpuTimes>,
-        nvml: Option<Nvml>,
-        nvml_tried: bool,
         gpu_counter: Option<GpuCounter>,
         gpu_counter_tried: bool,
         lhm_retry: Instant,
@@ -637,8 +732,6 @@ mod win {
             Monitor {
                 settings,
                 prev_cpu: cpu_times(),
-                nvml: None,
-                nvml_tried: false,
                 gpu_counter: None,
                 gpu_counter_tried: false,
                 lhm_retry: Instant::now(),
@@ -658,11 +751,7 @@ mod win {
                 native.ram_used_gb = Some(used);
                 native.ram_load = Some(load);
             }
-            if !self.nvml_tried {
-                self.nvml_tried = true;
-                self.nvml = Nvml::load();
-            }
-            if let Some(n) = &self.nvml {
+            if let Some(n) = Nvml::get() {
                 native = native.or(&n.read());
             }
             if native.gpu_load.is_none() {
@@ -675,7 +764,7 @@ mod win {
             let s = self.settings;
             let mut apps = Vec::new();
             if s.rtss {
-                if let Some(mem) = read_mapping("RTSSSharedMemoryV2", 4 << 20) {
+                if let Some(mem) = read_mapping("RTSSSharedMemoryV2", 32 << 20, Some(rtss_extent)) {
                     let fps = parse_rtss(&mem, foreground_pid(), unsafe { GetTickCount() });
                     apps.push(Readings {
                         fps,
@@ -684,12 +773,12 @@ mod win {
                 }
             }
             if s.hwinfo {
-                if let Some(r) = read_mapping("Global\\HWiNFO_SENS_SM2", 16 << 20).and_then(|m| parse_hwinfo(&m)) {
+                if let Some(r) = read_mapping("Global\\HWiNFO_SENS_SM2", 16 << 20, None).and_then(|m| parse_hwinfo(&m)) {
                     apps.push(r);
                 }
             }
             if s.aida64 {
-                if let Some(r) = read_mapping("AIDA64_SensorValues", 1 << 20).and_then(|m| parse_aida64(&cstr(&m))) {
+                if let Some(r) = read_mapping("AIDA64_SensorValues", 1 << 20, None).and_then(|m| parse_aida64(&cstr(&m))) {
                     apps.push(r);
                 }
             }
@@ -733,11 +822,15 @@ mod tests {
         };
         app(&mut mem, 0, 100, 50_000, 60);
         app(&mut mem, 1, 200, 49_900, 144);
-        assert_eq!(parse_rtss(&mem, 200, 50_100), Some(144.0), "the game in front wins");
-        assert_eq!(parse_rtss(&mem, 999, 50_100), Some(60.0), "else the latest measurement");
+        assert_eq!(parse_rtss(&mem, 200, 50_100), Some(144.0), "the game in front");
+        assert_eq!(parse_rtss(&mem, 100, 50_100), Some(60.0));
+        assert_eq!(parse_rtss(&mem, 999, 50_100), None, "nothing measured in front (desktop, browser)");
+        assert_eq!(parse_rtss(&mem, 0, 50_100), None);
+        assert_eq!(rtss_extent(&mem), Some(offset + entry * n));
         assert_eq!(parse_rtss(&mem, 200, 90_000), None, "stale numbers are dropped");
         put(&mut mem, 0, 0x4445_4144);
         assert_eq!(parse_rtss(&mem, 200, 50_100), None, "not RTSS");
+        assert_eq!(rtss_extent(&mem), None);
         assert_eq!(parse_rtss(&mem[..10], 200, 50_100), None, "short");
     }
 
@@ -823,6 +916,48 @@ mod tests {
         );
         assert!((r.ram_used_gb.unwrap() - 18.36).abs() < 0.05);
         assert_eq!(parse_lhm(&serde_json::json!({"Text": "empty"})), None);
+    }
+
+    #[test]
+    fn open_hardware_monitor_tree_without_sensor_ids() {
+        // OpenHardwareMonitor 0.9: no SensorId / Type; hardware from the icon, kind from the group.
+        let leaf = |t: &str, v: &str| serde_json::json!({"Text": t, "Value": v, "Children": [], "ImageURL": ""});
+        let group = |t: &str, icon: &str, c: Vec<serde_json::Value>| {
+            serde_json::json!({"Text": t, "Value": "", "ImageURL": icon, "Children": c})
+        };
+        let json = serde_json::json!({"Text": "Sensor", "Value": "", "Children": [{"Text": "PC", "Value": "", "ImageURL": "images_icon/computer.png", "Children": [
+            group("Intel Core i7", "images_icon/cpu.png", vec![
+                group("Temperatures", "images_icon/temperature.png", vec![leaf("CPU Core #1", "48.0 °C"), leaf("CPU Package", "52.0 °C")]),
+                group("Load", "images_icon/load.png", vec![leaf("CPU Total", "17.5 %")]),
+            ]),
+            group("Generic Memory", "images_icon/ram.png", vec![
+                group("Load", "images_icon/load.png", vec![leaf("Memory", "41.0 %")]),
+                group("Data", "images_icon/data.png", vec![leaf("Used Memory", "6.5 GB")]),
+            ]),
+            group("NVIDIA GeForce", "images_icon/nvidia.png", vec![
+                group("Temperatures", "images_icon/temperature.png", vec![leaf("GPU Core", "60.0 °C")]),
+            ]),
+            group("Samsung SSD", "images_icon/hdd.png", vec![
+                group("Temperatures", "images_icon/temperature.png", vec![leaf("Temperature", "99.0 °C")]),
+            ]),
+        ]}]});
+        let r = parse_lhm(&json).unwrap();
+        assert_eq!(r.cpu_temp, Some(52.0), "the package, not the first core");
+        assert_eq!(r.cpu_load, Some(17.5));
+        assert_eq!(r.gpu_temp, Some(60.0));
+        assert_eq!(r.ram_load, Some(41.0));
+        assert!((r.ram_used_gb.unwrap() - 6.979).abs() < 0.01, "{:?}", r.ram_used_gb);
+    }
+
+    #[test]
+    fn only_a_200_response_has_a_body() {
+        let ok = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}";
+        assert_eq!(http_ok_body(ok), Some(&b"{}"[..]));
+        let not_found = b"HTTP/1.1 404 Not Found\r\nContent-Length: 2000\r\n\r\n{}";
+        assert_eq!(http_ok_body(not_found), None, "' 200' in a header is not the status");
+        assert_eq!(http_ok_body(b"HTTP/1.0 2000 X\r\n\r\n{}"), None);
+        assert_eq!(http_ok_body(b"SSH-2.0 200\r\n\r\n"), None);
+        assert_eq!(http_ok_body(b"HTTP/1.1 200 OK"), None, "no line end");
     }
 
     #[test]

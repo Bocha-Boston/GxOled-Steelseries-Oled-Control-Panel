@@ -72,7 +72,9 @@ impl MediaSnapshot {
     pub fn position_at(&self, now: Instant) -> Option<u64> {
         let p = self.position_ms?;
         let moved = if self.playing {
-            (now.saturating_duration_since(self.sampled).as_millis() as f64 * self.rate.clamp(0.25, 4.0) as f64) as u64
+            // A rate of 0 (buffering) stands still; NaN counts as 0.
+            let rate = if self.rate > 0.0 { self.rate.clamp(0.25, 4.0) } else { 0.0 };
+            (now.saturating_duration_since(self.sampled).as_millis() as f64 * rate as f64) as u64
         } else {
             0
         };
