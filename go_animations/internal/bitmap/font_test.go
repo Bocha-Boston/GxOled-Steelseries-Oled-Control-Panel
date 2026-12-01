@@ -394,9 +394,15 @@ func TestFontPathsAreNeverOpened(t *testing.T) {
 			t.Errorf("resolveFontPath(%q) = %q", name, got)
 		}
 	}
-	for _, name := range []string{"arial", "consolas", "Courier New", "my-font_2.ttf"} {
+	for _, name := range []string{"arial", "consolas", "Courier New", "my-font_2.ttf", "COM10", "console", "Lpt", "nullfont"} {
 		if !PlainFontName(name) {
 			t.Errorf("PlainFontName(%q) = false", name)
+		}
+	}
+	// Windows device names, also with an extension or trailing dots and spaces.
+	for _, name := range []string{"CON", "con", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "COM1.ttf", "nul.otf", "CON .ttf", "AUX. "} {
+		if PlainFontName(name) {
+			t.Errorf("PlainFontName(%q) = true (device name)", name)
 		}
 	}
 }

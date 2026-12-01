@@ -139,12 +139,24 @@ pub fn kind_of(value: &Value) -> GoAnimation {
     }
 }
 
-/// Letters, digits, space, '-', '_' and '.', at most 64 characters, no "..": the font names the Go helper accepts.
+/// Letters, digits, space, '-', '_' and '.', at most 64 characters, no "..", not a Windows device name (CON,
+/// COM1.ttf …): the font names the Go helper accepts.
 pub fn plain_font_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && !name.contains("..")
         && name.chars().all(|c| c.is_ascii_alphanumeric() || " -_.".contains(c))
+        && !reserved_device_name(name)
+}
+
+/// CON, PRN, AUX, NUL, COM0-9, LPT0-9, also with an extension or trailing dots and spaces (as the helper checks).
+fn reserved_device_name(name: &str) -> bool {
+    let upper = name.trim_end_matches([' ', '.']).to_ascii_uppercase();
+    let base = upper.split('.').next().unwrap_or("").trim_end();
+    matches!(base, "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && base.as_bytes()[3].is_ascii_digit())
 }
 
 fn dimension_ok(v: &Value) -> bool {
@@ -482,6 +494,12 @@ mod tests {
             "widgets": [{"type": "clock", "position": {"w": 128, "h": 64}, "text": {"font": ""}}]})
         .to_string();
         assert!(validate(&default_font).is_ok(), "an empty font is the default font");
+        for name in ["CON", "nul", "COM1", "lpt9", "COM1.ttf", "CON .ttf", "AUX. "] {
+            assert!(!plain_font_name(name), "{name}");
+        }
+        for name in ["COM10", "console", "Lpt", "arial", "Courier New", "my-font_2.ttf"] {
+            assert!(plain_font_name(name), "{name}");
+        }
     }
 
     #[test]

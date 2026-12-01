@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/shirou/gopsutil/v4/net"
 )
@@ -82,22 +81,9 @@ func NewGopsutilDisk() *GopsutilDisk {
 	return &GopsutilDisk{}
 }
 
-// IOCounters returns disk I/O statistics for all devices
+// IOCounters returns disk I/O statistics for all devices (GxOled: diskIOCounters, see disk_windows.go).
 func (g *GopsutilDisk) IOCounters() (map[string]DiskStat, error) {
-	stats, err := disk.IOCounters()
-	if err != nil {
-		return nil, err
-	}
-
-	result := make(map[string]DiskStat, len(stats))
-	for name, s := range stats {
-		result[name] = DiskStat{
-			Name:       name,
-			ReadBytes:  s.ReadBytes,
-			WriteBytes: s.WriteBytes,
-		}
-	}
-	return result, nil
+	return diskIOCounters()
 }
 
 // Default provider instances for convenience.

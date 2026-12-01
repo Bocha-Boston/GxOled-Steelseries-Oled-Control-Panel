@@ -108,6 +108,11 @@ func formatDXGILUID(luid dxgiLUID) string {
 
 // comCall invokes a COM method at the given vtable index on the object.
 // The object pointer is passed as the first argument (the implicit "this" in COM).
+// GxOled adaptation: callers pass the addresses of Go variables (&adapter, &desc) as uintptr; uintptrescapes moves
+// them to the heap and keeps them alive for the call, as x/sys does for LazyProc.Call (a stack that grows during the
+// call would otherwise leave DXGI writing into freed memory).
+//
+//go:uintptrescapes
 func comCall(obj uintptr, vtblIndex uintptr, args ...uintptr) uintptr {
 	vtbl := *(*uintptr)(osPointer(obj))
 	method := *(*uintptr)(osPointer(vtbl + vtblIndex*unsafe.Sizeof(uintptr(0))))

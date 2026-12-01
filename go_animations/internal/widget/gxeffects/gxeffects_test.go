@@ -120,3 +120,13 @@ func TestSnowMeltsBeforeItFillsTheScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestBounceInATooSmallWidgetDoesNotFlashForever(t *testing.T) {
+	b := NewBounce(config.WidgetConfig{Type: "gx_bounce", Position: config.PositionConfig{W: 20, H: 10}, Text: &config.TextConfig{Format: "Hello"}})
+	for i := 0; i < 500; i++ {
+		_ = b.Update()
+		if b.flash > 0 {
+			t.Fatalf("flash at step %d: the box (%dx%d) is larger than the widget", i, b.boxW, b.boxH)
+		}
+	}
+}

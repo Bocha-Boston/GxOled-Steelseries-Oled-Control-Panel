@@ -212,7 +212,7 @@ func LoadFontForTextMode(mode, fontName string, fontSize int) (font.Face, error)
 // PlainFontName reports whether name is a font name GxOled may look up: at most 64 characters of letters, digits,
 // space, '-', '_' and '.', and no "..". (GxOled adaptation; see resolveFontPath.)
 func PlainFontName(name string) bool {
-	if name == "" || len(name) > 64 || strings.Contains(name, "..") {
+	if name == "" || len(name) > 64 || strings.Contains(name, "..") || reservedDeviceName(name) {
 		return false
 	}
 	for _, r := range name {
@@ -222,4 +222,23 @@ func PlainFontName(name string) bool {
 		}
 	}
 	return true
+}
+
+// reservedDeviceName reports names Windows treats as devices (CON, PRN, AUX, NUL, COM0-9, LPT0-9), also with an
+// extension or trailing spaces ("COM1.ttf"): a font of that name could open a serial port or the console instead of
+// a file on older Windows versions.
+func reservedDeviceName(name string) bool {
+	base := strings.ToUpper(strings.TrimRight(name, " ."))
+	if i := strings.IndexByte(base, '.'); i >= 0 {
+		base = base[:i]
+	}
+	base = strings.TrimRight(base, " ")
+	switch base {
+	case "CON", "PRN", "AUX", "NUL":
+		return true
+	}
+	if len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '0' && base[3] <= '9' {
+		return true
+	}
+	return false
 }

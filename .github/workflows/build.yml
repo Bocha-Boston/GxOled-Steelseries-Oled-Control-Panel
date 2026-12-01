@@ -89,11 +89,14 @@ jobs:
           go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$RUNNER_TEMP/rebuilt.exe" ./cmd/renderer
           sha256sum gxoled-animations.exe "$RUNNER_TEMP/rebuilt.exe"
           if cmp -s gxoled-animations.exe "$RUNNER_TEMP/rebuilt.exe"; then echo "identical"; else echo "::warning::differs from the committed helper"; fi
-      - name: Smoke test of the helper on Windows (hacker code, visualizer without sound device, screen mirror)
+      - name: Smoke test of the helper on Windows (every built-in, visualizer without sound device, screen mirror)
         shell: pwsh
         working-directory: go_animations
         run: |
-          foreach ($name in @('hacker', 'matrix', 'visualizer')) {
+          $names = @('matrix', 'hyperspace', 'starwars', 'life', 'hacker', 'fire', 'snow', 'pong', 'bounce',
+            'matrix_clock', 'fire_clock', 'clock', 'clock_analog', 'clock_binary', 'dashboard', 'cpu', 'memory', 'gpu',
+            'disk', 'network', 'battery', 'keyboard', 'volume', 'volume_meter', 'visualizer')
+          foreach ($name in $names) {
             $out = "$env:RUNNER_TEMP/$name.bin"
             $p = Start-Process -FilePath ./gxoled-animations.exe -ArgumentList @('--animation', $name, '--frames', '5') -RedirectStandardOutput $out -RedirectStandardError "$out.err" -NoNewWindow -Wait -PassThru
             $size = (Get-Item $out).Length

@@ -23,6 +23,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/pozitronik/steelclock-go/internal/bitmap"
@@ -249,6 +250,7 @@ func parseProfile(data []byte, b builtin) (*config.Config, []config.WidgetConfig
 		if !w.IsEnabled() {
 			continue
 		}
+		boundWidget(&w)
 		if !legacyTypes[w.Type] {
 			config.ApplyWidgetDefaults(&w)
 		}
@@ -265,6 +267,64 @@ func parseProfile(data []byte, b builtin) (*config.Config, []config.WidgetConfig
 type layer struct {
 	w     widget.Widget
 	order int
+	// scheduled: a SteelClock system widget, updated on its own goroutine at its update_interval (as SteelClock's
+	// scheduler does); an effect or capture widget is updated by the render loop once per frame.
+	scheduled bool
+}
+
+// systemTypes read the system (or the time) rather than animate. SteelClock updates them on their own goroutine at
+// their update_interval and logs an update error instead of stopping: a drive that cannot be read for a moment,
+// RTSS closing or a GPU counter that fails once must not end the animation.
+var systemTypes = map[string]bool{
+	"clock": true, "cpu": true, "memory": true, "disk": true, "network": true, "gpu": true, "fps": true,
+	"battery": true, "keyboard": true, "keyboard_layout": true, "volume": true, "volume_meter": true,
+}
+
+// Bounds of profile values that decide memory or CPU use (an imported profile is not trusted).
+const (
+	maxGraphHistory  = 1024
+	maxTextSize      = 128
+	maxDrawingSide   = 512
+	minUpdateSeconds = 0.05
+	maxUpdateSeconds = 3600
+	minPollSeconds   = 0.02
+	maxPollSeconds   = 60
+)
+
+// clampInt limits *v to [0, hi] (0 keeps its meaning "default").
+func clampInt(v *int, hi int) {
+	*v = min(max(*v, 0), hi)
+}
+
+// boundWidget caps the values of w that allocate memory or set a pace.
+func boundWidget(w *config.WidgetConfig) {
+	if w.Graph != nil {
+		clampInt(&w.Graph.History, maxGraphHistory)
+	}
+	if w.Text != nil {
+		clampInt(&w.Text.Size, maxTextSize)
+	}
+	if w.Binary != nil {
+		clampInt(&w.Binary.DotSize, maxDrawingSide)
+		clampInt(&w.Binary.DotSpacing, maxDrawingSide)
+	}
+	if w.Segment != nil {
+		clampInt(&w.Segment.DigitHeight, maxDrawingSide)
+		clampInt(&w.Segment.SegmentThickness, maxDrawingSide)
+		clampInt(&w.Segment.DigitSpacing, maxDrawingSide)
+	}
+	if w.PerCore != nil {
+		clampInt(&w.PerCore.Margin, maxDrawingSide)
+	}
+	if w.Layout != nil {
+		clampInt(&w.Layout.Spacing, maxDrawingSide)
+	}
+	if w.UpdateInterval != 0 {
+		w.UpdateInterval = min(max(w.UpdateInterval, minUpdateSeconds), maxUpdateSeconds)
+	}
+	if w.PollInterval != 0 {
+		w.PollInterval = min(max(w.PollInterval, minPollSeconds), maxPollSeconds)
+	}
 }
 
 func createWidgets(cfgs []config.WidgetConfig) ([]layer, error) {
@@ -280,7 +340,7 @@ func createWidgets(cfgs []config.WidgetConfig) ([]layer, error) {
 			stopAll(layers)
 			return nil, fmt.Errorf("%s: no widget was created", cfg.Type)
 		}
-		layers = append(layers, layer{w: w, order: i})
+		layers = append(layers, layer{w: w, order: i, scheduled: systemTypes[cfg.Type]})
 	}
 	sortByZ(layers)
 	return layers, nil
@@ -348,8 +408,9 @@ func compositeTransparent(canvas *image.Gray, img image.Image, pos config.Positi
 }
 
 // fitToScreen puts a frame of any profile size on the 128x64 screen: unchanged when it is 128x64, centred when it
-// is smaller (a 128x40 keyboard profile gets a black band above and below), scaled down to fit (nearest
-// neighbour, aspect ratio kept) and centred when it is larger.
+// is smaller (a 128x40 keyboard profile gets a band of the display background above and below), scaled down to fit
+// (nearest neighbour, aspect ratio kept, integer arithmetic so the limiting side is exactly 128 or 64) and centred
+// when it is larger.
 func fitToScreen(img image.Image, screen *image.Gray, background uint8) image.Image {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -359,16 +420,19 @@ func fitToScreen(img image.Image, screen *image.Gray, background uint8) image.Im
 	for i := range screen.Pix {
 		screen.Pix[i] = background
 	}
-	scale := 1.0
+	dw, dh := w, h
 	if w > displayWidth || h > displayHeight {
-		scale = min(float64(displayWidth)/float64(w), float64(displayHeight)/float64(h))
+		if w*displayHeight >= h*displayWidth {
+			dw, dh = displayWidth, max(h*displayWidth/w, 1)
+		} else {
+			dw, dh = max(w*displayHeight/h, 1), displayHeight
+		}
 	}
-	dw, dh := max(int(float64(w)*scale), 1), max(int(float64(h)*scale), 1)
 	ox, oy := (displayWidth-dw)/2, (displayHeight-dh)/2
 	for y := 0; y < dh; y++ {
-		sy := b.Min.Y + min(int(float64(y)/scale), h-1)
+		sy := b.Min.Y + min(y*h/dh, h-1)
 		for x := 0; x < dw; x++ {
-			sx := b.Min.X + min(int(float64(x)/scale), w-1)
+			sx := b.Min.X + min(x*w/dw, w-1)
 			r, g, bl, _ := img.At(sx, sy).RGBA()
 			screen.SetGray(ox+x, oy+y, color.Gray{Y: uint8(((299*r + 587*g + 114*bl) / 1000) >> 8)})
 		}
@@ -394,6 +458,50 @@ func frameOf(canvas *image.Gray, background uint8, layers []layer, legacySingle 
 	return canvas, nil
 }
 
+// scheduleUpdates updates the scheduled (system) layers once now and then on their own goroutines at their
+// update_interval, as SteelClock's WidgetScheduler does: an error is logged (at most once a minute per widget) and
+// the widget keeps its last picture. The returned function stops the goroutines and waits for them.
+func scheduleUpdates(layers []layer) func() {
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, l := range layers {
+		if !l.scheduled {
+			continue
+		}
+		w := l.w
+		var lastLog time.Time
+		update := func() {
+			if err := w.Update(); err != nil && time.Since(lastLog) >= time.Minute {
+				lastLog = time.Now()
+				log.Printf("%s: update failed, keeping the last picture: %v", w.Name(), err)
+			}
+		}
+		update() // the first frame already shows data
+		interval := w.GetUpdateInterval()
+		if interval < time.Duration(minUpdateSeconds*float64(time.Second)) {
+			interval = time.Duration(minUpdateSeconds * float64(time.Second))
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-ticker.C:
+					update()
+				}
+			}
+		}()
+	}
+	return func() {
+		close(stop)
+		wg.Wait()
+	}
+}
+
 func runFrom(name string, maxFrames int, output io.Writer, src source) error {
 	data, b, err := loadProfile(name, src)
 	if err != nil {
@@ -408,6 +516,8 @@ func runFrom(name string, maxFrames int, output io.Writer, src source) error {
 		return err
 	}
 	defer stopAll(layers)
+	stopUpdates := scheduleUpdates(layers)
+	defer stopUpdates()
 
 	interval := time.Duration(conf.RefreshRateMs) * time.Millisecond
 	// The original SteelClock updater runs at the selected profile rate. Every widget is updated once per
@@ -427,6 +537,9 @@ func runFrom(name string, maxFrames int, output io.Writer, src source) error {
 	legacySingle := len(layers) == 1 && legacyTypes[cfgs[0].Type] && conf.Display.Width == displayWidth && conf.Display.Height == displayHeight
 	for frame := 0; maxFrames == 0 || frame < maxFrames; frame++ {
 		for _, l := range layers {
+			if l.scheduled {
+				continue
+			}
 			if err := l.w.Update(); err != nil {
 				return fmt.Errorf("%s: %w", l.w.Name(), err)
 			}
@@ -461,7 +574,11 @@ func runFrom(name string, maxFrames int, output io.Writer, src source) error {
 func main() {
 	// COM (audio capture) is per OS thread: widgets are created, updated and stopped on this one.
 	runtime.LockOSThread()
+	// Log lines (warnings of the widgets) start with "log: ", so GxOled can tell them from the one line that says
+	// why the helper stopped.
 	log.SetOutput(os.Stderr)
+	log.SetFlags(0)
+	log.SetPrefix("log: ")
 	animation := flag.String("animation", "", "a built-in name (matrix, fire, clock, ...; see builtins), custom, visualizer or screenmirror")
 	frames := flag.Int("frames", 0, "number of frames (0 = run until stopped)")
 	custom := flag.String("profile-file", "", "user-customized profile JSON")

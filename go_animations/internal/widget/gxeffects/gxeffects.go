@@ -160,10 +160,15 @@ func (s *Snow) Update() error {
 		} else if f.x >= float64(s.w) {
 			f.x -= float64(s.w)
 		}
-		col := int(f.x)
+		// f.x just below 0 can wrap to exactly w after rounding: keep the column on the screen.
+		col := min(max(int(f.x), 0), s.w-1)
 		if f.y >= float64(s.h)-s.ground[col] {
 			if !s.melting {
-				s.settle(col, map[bool]float64{true: 0.6, false: 0.3}[f.big])
+				amount := 0.3
+				if f.big {
+					amount = 0.6
+				}
+				s.settle(col, amount)
 			}
 			*f = s.newFlake(-float64(s.rng.Intn(8)))
 		}
@@ -411,7 +416,8 @@ func (b *Bounce) Update() error {
 		b.dy = -b.dy
 		b.y = clampi(b.y, 0, max(b.h-b.boxH, 0))
 	}
-	if hitX && hitY {
+	// A corner hit flashes; a box that does not fit the widget touches both sides all the time and does not.
+	if hitX && hitY && b.boxW < b.w && b.boxH < b.h {
 		b.flash = 20
 	}
 	return nil

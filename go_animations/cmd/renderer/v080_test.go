@@ -3,12 +3,18 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/pozitronik/steelclock-go/internal/config"
+	"github.com/pozitronik/steelclock-go/internal/widget"
 )
 
 // Every built-in name runs and produces frames (v0.8.0 adds GxOled effects, SteelClock presets and combinations).
@@ -118,6 +124,125 @@ func TestPresetsAreTheUpstreamProfilesUnchanged(t *testing.T) {
 		}
 		if !strings.Contains(string(data), `"config_name"`) {
 			t.Fatalf("%s has no config_name", name)
+		}
+	}
+}
+
+// failingWidget always fails to update; it stands for a drive that cannot be read or RTSS that closed.
+type failingWidget struct {
+	*widget.BaseWidget
+	updates *atomic.Int32
+}
+
+func (f *failingWidget) Update() error {
+	f.updates.Add(1)
+	return errors.New("sensor gone")
+}
+
+func (f *failingWidget) Render() (image.Image, error) {
+	img := image.NewGray(image.Rect(0, 0, f.GetPosition().W, f.GetPosition().H))
+	img.Pix[0] = 255
+	return img, nil
+}
+
+func TestASystemWidgetThatFailsKeepsTheAnimationRunning(t *testing.T) {
+	var updates atomic.Int32
+	widget.Register("gx_test_failing", func(cfg config.WidgetConfig) (widget.Widget, error) {
+		return &failingWidget{BaseWidget: widget.NewBaseWidget(cfg), updates: &updates}, nil
+	})
+	systemTypes["gx_test_failing"] = true
+	visualTypes["gx_test_failing"] = true
+	defer func() {
+		delete(systemTypes, "gx_test_failing")
+		delete(visualTypes, "gx_test_failing")
+	}()
+	fail := widgetAt("gx_test_failing", 0, 0, 32, 16, 1)
+	fail["update_interval"] = 0.05
+	out, err := runStdin(t, "custom", 8, profileJSON(t, 20, widgetAt("gx_snow", 0, 0, 128, 64, 0), fail))
+	if err != nil {
+		t.Fatalf("an update error of a system widget must not stop the helper: %v", err)
+	}
+	if len(out) != 8*frameBytes {
+		t.Fatalf("got %d bytes", len(out))
+	}
+	if updates.Load() < 2 {
+		t.Fatalf("the widget is updated on its own schedule (%d updates)", updates.Load())
+	}
+}
+
+func TestSystemWidgetsDoNotSlowTheFrames(t *testing.T) {
+	// SteelClock's CPU widget measures over 100 ms in Update; updated on its own goroutine it costs the frames nothing.
+	profile := profileJSON(t, 20, widgetAt("gx_fire", 0, 0, 128, 64, 0), widgetAt("cpu", 0, 0, 64, 32, 1))
+	start := time.Now()
+	if _, err := runStdin(t, "custom", 20, profile); err != nil {
+		t.Fatal(err)
+	}
+	// 20 frames at 20 ms = 0.4 s (+0.1 s for the first CPU sample); per-frame updates took over 2 s.
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Fatalf("20 frames took %v", took)
+	}
+}
+
+func TestProfileValuesThatCostMemoryOrTimeAreBounded(t *testing.T) {
+	w := config.WidgetConfig{
+		Graph:          &config.GraphConfig{History: 2_000_000_000},
+		Text:           &config.TextConfig{Size: 1 << 30},
+		Segment:        &config.SegmentClockConfig{DigitHeight: 1 << 20, SegmentThickness: -5},
+		UpdateInterval: 1e-9,
+		PollInterval:   1e-9,
+	}
+	boundWidget(&w)
+	if w.Graph.History != maxGraphHistory || w.Text.Size != maxTextSize || w.Segment.DigitHeight != maxDrawingSide || w.Segment.SegmentThickness != 0 {
+		t.Fatalf("not bounded: %+v %+v %+v", *w.Graph, *w.Text, *w.Segment)
+	}
+	if w.UpdateInterval != minUpdateSeconds || w.PollInterval != minPollSeconds {
+		t.Fatalf("intervals %v %v", w.UpdateInterval, w.PollInterval)
+	}
+	unset := config.WidgetConfig{}
+	boundWidget(&unset)
+	if unset.UpdateInterval != 0 || unset.PollInterval != 0 {
+		t.Fatal("0 keeps meaning \"default\"")
+	}
+	// And through a whole profile: a huge history no longer exhausts memory.
+	cpu := widgetAt("cpu", 0, 0, 128, 64, 0)
+	cpu["mode"] = "graph"
+	cpu["graph"] = map[string]any{"history": 2_000_000_000}
+	if _, err := runStdin(t, "custom", 1, profileJSON(t, 100, cpu)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOversizeProfilesFillTheLimitingSide(t *testing.T) {
+	screen := image.NewGray(image.Rect(0, 0, displayWidth, displayHeight))
+	for _, size := range [][2]int{{100, 98}, {300, 151}, {129, 64}, {257, 129}, {512, 1}, {1, 512}} {
+		src := image.NewGray(image.Rect(0, 0, size[0], size[1]))
+		for i := range src.Pix {
+			src.Pix[i] = 255
+		}
+		got := fitToScreen(src, screen, 0).(*image.Gray)
+		lit := func(x, y int) bool { return got.GrayAt(x, y).Y == 255 }
+		// The longest lit column and row.
+		rows, cols := 0, 0
+		for x := 0; x < displayWidth; x++ {
+			n := 0
+			for y := 0; y < displayHeight; y++ {
+				if lit(x, y) {
+					n++
+				}
+			}
+			rows = max(rows, n)
+		}
+		for y := 0; y < displayHeight; y++ {
+			n := 0
+			for x := 0; x < displayWidth; x++ {
+				if lit(x, y) {
+					n++
+				}
+			}
+			cols = max(cols, n)
+		}
+		if rows != displayHeight && cols != displayWidth {
+			t.Fatalf("%v: %d rows x %d columns, the limiting side must be full", size, rows, cols)
 		}
 	}
 }

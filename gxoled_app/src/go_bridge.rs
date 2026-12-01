@@ -51,6 +51,12 @@ enum ProfileArg<'a> {
 }
 
 /// Pixel `idx` (row-major) of a 1024-byte MSB-first frame.
+/// A line of the helper's standard error that can say why it stopped: not empty and not one of the widgets'
+/// warnings, which the helper prefixes with "log: ".
+fn is_reason(line: &str) -> bool {
+    !line.is_empty() && !line.starts_with("log: ")
+}
+
 pub fn frame_pixel(frame: &[u8], idx: usize) -> bool {
     frame[idx / 8] & (0x80 >> (idx % 8)) != 0
 }
@@ -130,13 +136,14 @@ impl Runner {
             thread::spawn(move || {
                 let mut buf = [0u8; 512];
                 // Read until the helper is gone; only the first non-empty line is kept ("panic: ..." or the
-                // error of a rejected profile), the rest of a Go stack trace is of no use to the user.
+                // error of a rejected profile), the rest of a Go stack trace is of no use to the user. Warnings
+                // the widgets log on the way ("log: [GPU] ...") are not the reason it stopped and are passed over.
                 while let Ok(n) = stderr.read(&mut buf) {
                     if n == 0 { break; }
                     if let Ok(mut line) = first.lock() {
                         if line.is_empty() {
                             let text = String::from_utf8_lossy(&buf[..n]);
-                            if let Some(found) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
+                            if let Some(found) = text.lines().map(str::trim).find(|l| is_reason(l)) {
                                 *line = found.chars().take(240).collect();
                             }
                         }
@@ -182,6 +189,15 @@ impl Drop for Runner {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn widget_warnings_are_not_the_reason() {
+        let stderr = "log: [GPU] Failed to initialize reader: no PDH\nlog: [WCA] COM initialized\nwidget 2: type \"weather\" is not allowed\n";
+        let found = stderr.lines().map(str::trim).find(|l| super::is_reason(l));
+        assert_eq!(found, Some("widget 2: type \"weather\" is not allowed"));
+        assert!(super::is_reason("panic: runtime error"));
+        assert!(!super::is_reason(""));
+    }
+
     use super::{decode_frame, executable};
     use std::{
         io::{Read, Write},
