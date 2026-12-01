@@ -210,11 +210,20 @@ pub fn sanitize_import(text: &str, fallback_name: &str) -> Result<(String, Vec<S
     let (keep, drop): (Vec<Value>, Vec<Value>) = widgets
         .into_iter()
         .partition(|w| w["type"].as_str().is_some_and(allowed));
+    // One note per type, in the order of the file (a SteelClock profile can hold the same type several times).
+    let mut left_out: Vec<(&str, usize)> = Vec::new();
     for w in &drop {
         let ty = w["type"].as_str().unwrap_or("?");
+        match left_out.iter_mut().find(|(t, _)| *t == ty) {
+            Some(entry) => entry.1 += 1,
+            None => left_out.push((ty, 1)),
+        }
+    }
+    for (ty, n) in left_out {
+        let times = if n > 1 { format!(" ({n}×)") } else { String::new() };
         notes.push(match refusal(ty) {
-            Some(why) => format!("'{ty}' was left out: it {why}"),
-            None => format!("'{ty}' was left out: GxOled does not know this widget"),
+            Some(why) => format!("'{ty}'{times} was left out: it {why}"),
+            None => format!("'{ty}'{times} was left out: GxOled does not know this widget"),
         });
     }
     if keep.is_empty() {
@@ -455,6 +464,11 @@ mod tests {
         assert!(sanitize_import(&nothing, "x").unwrap_err().contains("telegram"));
         assert!(sanitize_import("[1,2]", "x").is_err());
         assert!(sanitize_import("not json", "x").is_err());
+        // SteelClock's hwmon.json holds the same type several times: one note for it.
+        let repeated = profile(vec![w("hwmon"), w("clock"), w("hwmon"), w("hwmon")]);
+        let (_, notes) = sanitize_import(&repeated, "x").unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("'hwmon' (3×) was left out"), "{notes:?}");
     }
 
     #[test]
