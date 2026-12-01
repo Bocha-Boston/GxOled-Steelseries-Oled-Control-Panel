@@ -60,6 +60,11 @@ impl PreviewClock {
         *self = Self::started(now);
     }
 
+    /// A GIF was put back (GIF Studio's "Remove"): at the first frame, paused until the user presses play.
+    pub fn restart_paused(&mut self) {
+        *self = Self { base: Duration::ZERO, since: None, user_paused: true };
+    }
+
     /// Back to the first frame without changing whether the clock runs (a play-once GIF that is shown again).
     pub fn rewind(&mut self, now: Instant) {
         self.base = Duration::ZERO;

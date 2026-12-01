@@ -600,6 +600,15 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 return 0;
             }
         }
+        WM_CHAR => {
+            // Typing into the calculator while it runs and the Widgets page is shown.
+            if let Some(c) = char::from_u32(wp as u32) {
+                if with_win(hwnd, |w| w.kind == Kind::Settings && w.ui.char_typed(c)) == Some(true) {
+                    after_input(hwnd);
+                    return 0;
+                }
+            }
+        }
         WM_SETFOCUS => {
             // The editor window only exists to host its text control: keep the caret there.
             if let Some(edit) = with_win(hwnd, |w| if w.kind == Kind::Editor { w.edit } else { null_mut() }) {

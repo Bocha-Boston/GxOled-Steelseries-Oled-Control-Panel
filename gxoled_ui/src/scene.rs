@@ -72,6 +72,8 @@ pub enum OverlayKind {
     StudioSource,
     /// GIF Studio: the 1-bit result (`UiModel::studio.mono`).
     StudioMono,
+    /// A 128 × 64 picture from `UiModel::thumbs` (gallery previews), by id.
+    Thumb(u32),
 }
 
 #[derive(Clone, Copy, Debug)]

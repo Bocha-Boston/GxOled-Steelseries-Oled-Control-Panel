@@ -576,6 +576,7 @@ fn update_labels(buttons:&[(u32,usize)], language:ConfigLanguage) {
             310 => "Digital Standard",
             311 => "Digital Big",
             314 => "Casio Digital Dial",
+            340..=346 => { let n=ConfigClockStyle::ALL[5+(*id-340) as usize].names(); if tr {n.1}else{n.0} },
             500 => if tr {"Uygulama açılış biçimi"}else{"App opening mode"},
             501 => if tr {"Pencere: simge ayarları açar.\r\nKarma: sol = pencere, sağ = menü."}else{"Window: tray icon opens settings.\r\nHybrid: left = window, right = menu."},
             503 => if tr {"Görünüm"}else{"Appearance"},
@@ -1026,6 +1027,7 @@ unsafe extern "system" fn wnd_proc(hwnd:Handle, message:u32, w:usize, l:isize)->
                     312 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::AnalogRound)),
                     313 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::AnalogSquare)),
                     314 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::CasioF91W)),
+                    340..=346 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::ALL[5+(id-340) as usize])),
                     320 => Some(MenuEvent::SetTimeMode(ConfigTimeMode::Off)),
                     321 => Some(MenuEvent::SetTimeMode(ConfigTimeMode::H24)),
                     322 => Some(MenuEvent::SetTimeMode(ConfigTimeMode::H12)),
@@ -1217,6 +1219,10 @@ pub fn create(tx:Sender<MenuEvent>) -> Result<(),String> {
     for (i,name) in ["Digital Standard","Digital Big","Analog Round","Analog Square","Casio Digital Dial"].iter().enumerate(){
         make(1,"BUTTON",name,310+i as u32,244,114+i as i32*38,250,31,4|WS_TABSTOP);
     }
+    // v0.8.0 designs (OLED_Customizer), second column.
+    for (i,style) in ConfigClockStyle::ALL[5..].iter().enumerate(){
+        make(1,"BUTTON",style.names().0,340+i as u32,510,114+i as i32*38,270,31,4|WS_TABSTOP);
+    }
     make(1,"STATIC","Time display",511,244,325,280,27,0);
     for (i,name) in ["Off","24-hour","12-hour"].iter().enumerate(){
         make(1,"BUTTON",name,320+i as u32,244,365+i as i32*38,250,31,4|WS_TABSTOP);
@@ -1351,7 +1357,8 @@ pub fn invalidate_sync(){
 pub fn sync(config:&Config){
     let mode_id=match config.ui_mode{ConfigUiMode::Tray=>300,ConfigUiMode::Window=>301,ConfigUiMode::Hybrid=>302};
     let style_id=match config.clock_style{ConfigClockStyle::DigitalOriginal=>310,ConfigClockStyle::DigitalBold=>311,
-        ConfigClockStyle::AnalogRound=>312,ConfigClockStyle::AnalogSquare=>313,ConfigClockStyle::CasioF91W=>314};
+        ConfigClockStyle::AnalogRound=>312,ConfigClockStyle::AnalogSquare=>313,ConfigClockStyle::CasioF91W=>314,
+        other=>340+ConfigClockStyle::ALL[5..].iter().position(|s|*s==other).unwrap_or(0) as u32};
     let anim_id=match config.go_animation{None=>330,Some(GoAnimation::Matrix)=>331,
         Some(GoAnimation::Hyperspace)=>332,Some(GoAnimation::StarWars)=>333,
         Some(GoAnimation::GameOfLife)=>334,Some(GoAnimation::HackerCode)=>335};
@@ -1372,7 +1379,7 @@ pub fn sync(config:&Config){
         s.animation=config.go_animation;
         let mut checks = Vec::new();
         for (id,handle) in &s.buttons {
-            if [300,301,302,310,311,312,313,314,320,321,322,330,331,332,333,334,
+            if [300,301,302,310,311,312,313,314,340,341,342,343,344,345,346,320,321,322,330,331,332,333,334,
                 ID_IDLE,ID_MEDIA,380,381,390,391,ID_STARTUP,620,621,622,
                 625,626,627,651,652,653,654,655,660,661,670,671,672,673,674,675,676].contains(id) {
                 let checked=*id==mode_id || *id==style_id || *id==anim_id || *id==time_id

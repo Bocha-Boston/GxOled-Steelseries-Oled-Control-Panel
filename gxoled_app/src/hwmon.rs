@@ -1,0 +1,863 @@
+//! Sensor readings for the System Monitor widget (v0.8.0).
+//!
+//! GxOled measures what Windows tells every program without special rights: CPU load (`GetSystemTimes`), memory
+//! (`GlobalMemoryStatusEx`) and GPU load (the "GPU Engine" performance counters, any vendor), plus the NVIDIA
+//! driver's own library for GPU temperature and load (`nvml.dll`, loaded from System32 only). Everything else —
+//! CPU temperature above all, and the frame rate — needs a sensor app that already runs with the necessary rights
+//! and publishes its readings for other programs:
+//!
+//! - **HWiNFO**: the shared memory `Global\HWiNFO_SENS_SM2` (enable "Shared Memory Support" in its settings);
+//! - **AIDA64**: the shared memory `AIDA64_SensorValues` (Preferences → External Applications);
+//! - **LibreHardwareMonitor / OpenHardwareMonitor**: the JSON of their built-in web server,
+//!   `http://127.0.0.1:8085/data.json` (Options → Remote Web Server → Run). GxOled only ever connects to this PC;
+//! - **RivaTuner Statistics Server**: the shared memory `RTSSSharedMemoryV2` (frame rate of the game in front).
+//!
+//! CPUID HWMonitor has no interface other programs can read; it is therefore not supported. Values nobody
+//! provides stay `None` and the OLED shows `--`.
+//!
+//! The parsers below work on plain bytes and are tested on every platform; only the reading of the shared
+//! memory, the performance counters and the libraries is Windows code.
+#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
+
+use gxoled_draw::monitor::HwStats;
+
+/// What one sensor app reported. Every value is optional.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Readings {
+    pub cpu_load: Option<f32>,
+    pub cpu_temp: Option<f32>,
+    pub gpu_load: Option<f32>,
+    pub gpu_temp: Option<f32>,
+    pub ram_used_gb: Option<f32>,
+    pub ram_load: Option<f32>,
+    pub fps: Option<f32>,
+}
+
+impl Readings {
+    /// Fill the gaps of `self` from `other` (earlier sources win).
+    fn or(mut self, other: &Readings) -> Readings {
+        self.cpu_load = self.cpu_load.or(other.cpu_load);
+        self.cpu_temp = self.cpu_temp.or(other.cpu_temp);
+        self.gpu_load = self.gpu_load.or(other.gpu_load);
+        self.gpu_temp = self.gpu_temp.or(other.gpu_temp);
+        self.ram_used_gb = self.ram_used_gb.or(other.ram_used_gb);
+        self.ram_load = self.ram_load.or(other.ram_load);
+        self.fps = self.fps.or(other.fps);
+        self
+    }
+}
+
+/// A plausible value or nothing (sensor apps report 0 or garbage for missing sensors now and then).
+fn sane(v: f64, lo: f64, hi: f64) -> Option<f32> {
+    (v.is_finite() && v >= lo && v <= hi).then_some(v as f32)
+}
+
+fn u32_at(b: &[u8], off: usize) -> Option<u32> {
+    b.get(off..off + 4)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+fn f64_at(b: &[u8], off: usize) -> Option<f64> {
+    b.get(off..off + 8)
+        .map(|s| f64::from_le_bytes(s.try_into().unwrap_or([0; 8])))
+}
+
+/// A NUL-terminated (or full-length) single-byte string.
+fn cstr(b: &[u8]) -> String {
+    let end = b.iter().position(|c| *c == 0).unwrap_or(b.len());
+    String::from_utf8_lossy(&b[..end]).into_owned()
+}
+
+// ───────────────────────── RivaTuner Statistics Server ─────────────────────────
+
+/// Layout of `RTSSSharedMemoryV2` (RTSS SDK, `RTSSSharedMemory.h`; the same offsets SteelClock's FPS widget uses).
+mod rtss {
+    pub const SIGNATURE: u32 = 0x5254_5353; // 'RTSS'
+    pub const MIN_VERSION: u32 = 0x0002_0000;
+    pub const OFF_VERSION: usize = 4;
+    pub const OFF_ENTRY_SIZE: usize = 8;
+    pub const OFF_ARR_OFFSET: usize = 12;
+    pub const OFF_ARR_SIZE: usize = 16;
+    pub const ENTRY_PID: usize = 0;
+    pub const ENTRY_TIME0: usize = 268;
+    pub const ENTRY_TIME1: usize = 272;
+    pub const ENTRY_FRAMES: usize = 276;
+    pub const MAX_APPS: u32 = 256;
+    /// A measurement older than this (ms) belongs to a game that is no longer drawing.
+    pub const STALE_MS: u32 = 2000;
+}
+
+/// Frame rate of the foreground process (or else of the application measured last), from a copy of RTSS's
+/// shared memory. `now_ms` is `GetTickCount()`.
+pub fn parse_rtss(mem: &[u8], foreground_pid: u32, now_ms: u32) -> Option<f32> {
+    if u32_at(mem, 0)? != rtss::SIGNATURE || u32_at(mem, rtss::OFF_VERSION)? < rtss::MIN_VERSION {
+        return None;
+    }
+    let size = u32_at(mem, rtss::OFF_ENTRY_SIZE)? as usize;
+    let offset = u32_at(mem, rtss::OFF_ARR_OFFSET)? as usize;
+    let count = u32_at(mem, rtss::OFF_ARR_SIZE)?.min(rtss::MAX_APPS) as usize;
+    if size < rtss::ENTRY_FRAMES + 4 {
+        return None;
+    }
+    let mut best: Option<(bool, u32, f32)> = None; // (foreground, time1, fps)
+    for i in 0..count {
+        let base = offset.checked_add(i.checked_mul(size)?)?;
+        let Some(entry) = mem.get(base..base + size) else { break };
+        let pid = u32_at(entry, rtss::ENTRY_PID)?;
+        if pid == 0 {
+            continue;
+        }
+        let (t0, t1, frames) = (
+            u32_at(entry, rtss::ENTRY_TIME0)?,
+            u32_at(entry, rtss::ENTRY_TIME1)?,
+            u32_at(entry, rtss::ENTRY_FRAMES)?,
+        );
+        let span = t1.wrapping_sub(t0);
+        if span == 0 || span > 10_000 || now_ms.wrapping_sub(t1) > rtss::STALE_MS + span {
+            continue;
+        }
+        let Some(fps) = sane(1000.0 * frames as f64 / span as f64, 0.5, 5000.0) else {
+            continue;
+        };
+        let fg = pid == foreground_pid;
+        if best.is_none_or(|(bfg, bt1, _)| (fg, t1) > (bfg, bt1)) {
+            best = Some((fg, t1, fps));
+        }
+    }
+    best.map(|(_, _, fps)| fps)
+}
+
+// ───────────────────────── HWiNFO ─────────────────────────
+
+/// Layout of `HWiNFO_SENS_SM2` (HWiNFO SDK, packed structures).
+mod hwinfo {
+    pub const OFF_READING_SECTION: usize = 32;
+    pub const OFF_READING_SIZE: usize = 36;
+    pub const OFF_READING_COUNT: usize = 40;
+    pub const HEADER: usize = 44;
+    /// tReading, dwSensorIndex, dwReadingID, szLabelOrig[128], szLabelUser[128], szUnit[16], Value, Min, Max, Avg.
+    pub const R_TYPE: usize = 0;
+    pub const R_LABEL: usize = 12;
+    pub const R_UNIT: usize = 12 + 128 + 128;
+    pub const R_VALUE: usize = 12 + 128 + 128 + 16;
+    pub const READING_MIN: usize = R_VALUE + 8;
+    pub const T_TEMP: u32 = 1;
+    pub const T_USAGE: u32 = 7;
+    pub const T_OTHER: u32 = 8;
+    pub const MAX_READINGS: u32 = 8192;
+}
+
+/// HWiNFO's signature: "HWiS" (the SDK compares the DWORD with a character constant, so accept both byte orders),
+/// "DEAD" when HWiNFO stopped publishing.
+fn hwinfo_signature_ok(mem: &[u8]) -> bool {
+    matches!(mem.get(0..4), Some(b"HWiS") | Some(b"SiWH"))
+}
+
+/// Readings from a copy of HWiNFO's shared memory. Labels are matched on HWiNFO's original (English) labels.
+pub fn parse_hwinfo(mem: &[u8]) -> Option<Readings> {
+    if mem.len() < hwinfo::HEADER || !hwinfo_signature_ok(mem) {
+        return None;
+    }
+    let offset = u32_at(mem, hwinfo::OFF_READING_SECTION)? as usize;
+    let size = u32_at(mem, hwinfo::OFF_READING_SIZE)? as usize;
+    let count = u32_at(mem, hwinfo::OFF_READING_COUNT)?.min(hwinfo::MAX_READINGS) as usize;
+    if size < hwinfo::READING_MIN {
+        return None;
+    }
+    let mut r = Readings::default();
+    let mut ram_used_mb = None;
+    for i in 0..count {
+        let base = offset.checked_add(i.checked_mul(size)?)?;
+        let Some(e) = mem.get(base..base + size) else { break };
+        let kind = u32_at(e, hwinfo::R_TYPE)?;
+        let label = cstr(&e[hwinfo::R_LABEL..hwinfo::R_LABEL + 128]);
+        let unit = cstr(&e[hwinfo::R_UNIT..hwinfo::R_UNIT + 16]);
+        let value = f64_at(e, hwinfo::R_VALUE)?;
+        let l = label.as_str();
+        match kind {
+            hwinfo::T_TEMP => {
+                if r.cpu_temp.is_none()
+                    && (l == "CPU Package"
+                        || l == "CPU (Tctl/Tdie)"
+                        || l == "CPU Die (average)"
+                        || l == "Core (Tctl/Tdie)")
+                {
+                    r.cpu_temp = sane(value, 1.0, 150.0);
+                } else if r.gpu_temp.is_none() && (l == "GPU Temperature" || l == "GPU Core Temperature") {
+                    r.gpu_temp = sane(value, 1.0, 150.0);
+                }
+            }
+            hwinfo::T_USAGE => {
+                if r.cpu_load.is_none() && l == "Total CPU Usage" {
+                    r.cpu_load = sane(value, 0.0, 100.0);
+                } else if r.gpu_load.is_none()
+                    && (l == "GPU Core Load" || l == "GPU Utilization" || l == "GPU D3D Usage")
+                {
+                    r.gpu_load = sane(value, 0.0, 100.0);
+                } else if r.ram_load.is_none() && l == "Physical Memory Load" {
+                    r.ram_load = sane(value, 0.0, 100.0);
+                }
+            }
+            _ => {
+                if ram_used_mb.is_none() && l == "Physical Memory Used" && unit == "MB" {
+                    ram_used_mb = sane(value, 1.0, 1.0e8);
+                } else if r.fps.is_none()
+                    && kind == hwinfo::T_OTHER
+                    && unit.eq_ignore_ascii_case("FPS")
+                    && l.starts_with("Framerate")
+                {
+                    r.fps = sane(value, 0.5, 5000.0);
+                }
+            }
+        }
+    }
+    r.ram_used_gb = ram_used_mb.map(|mb| mb * 1.048_576 / 1000.0);
+    Some(r)
+}
+
+// ───────────────────────── AIDA64 ─────────────────────────
+
+/// Readings from AIDA64's shared memory text: `<sys><id>SCPUUTI</id><label>CPU Utilization</label><value>12</value></sys>…`.
+pub fn parse_aida64(text: &str) -> Option<Readings> {
+    let mut r = Readings::default();
+    let mut ram_used_mb = None;
+    let mut found = false;
+    let mut rest = text;
+    while let Some(i) = rest.find("<id>") {
+        rest = &rest[i + 4..];
+        let Some(end) = rest.find("</id>") else { break };
+        let id = &rest[..end];
+        let Some(vs) = rest.find("<value>") else { break };
+        let after = &rest[vs + 7..];
+        let Some(ve) = after.find("</value>") else { break };
+        let value: f64 = match after[..ve].trim().replace(',', ".").parse() {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        found = true;
+        match id {
+            "SCPUUTI" => r.cpu_load = r.cpu_load.or(sane(value, 0.0, 100.0)),
+            "TCPUPKG" | "TCPU" | "TCPUDIO" | "TCC-1-1" => r.cpu_temp = r.cpu_temp.or(sane(value, 1.0, 150.0)),
+            "TGPU1" | "TGPU1DIO" => r.gpu_temp = r.gpu_temp.or(sane(value, 1.0, 150.0)),
+            "SGPU1UTI" => r.gpu_load = r.gpu_load.or(sane(value, 0.0, 100.0)),
+            "SMEMUTI" => r.ram_load = r.ram_load.or(sane(value, 0.0, 100.0)),
+            "SUSEDMEM" => ram_used_mb = ram_used_mb.or(sane(value, 1.0, 1.0e8)),
+            "SRTSSFPS" => r.fps = r.fps.or(sane(value, 0.5, 5000.0)),
+            _ => {}
+        }
+    }
+    r.ram_used_gb = ram_used_mb.map(|mb| mb * 1.048_576 / 1000.0);
+    found.then_some(r)
+}
+
+// ───────────────────────── LibreHardwareMonitor ─────────────────────────
+
+/// The leading number of an LHM value such as "56.0 °C" or "12,5 %".
+fn lhm_number(s: &str) -> Option<f64> {
+    let t: String = s
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',' || *c == '-')
+        .collect();
+    t.replace(',', ".").parse().ok()
+}
+
+/// Readings from LibreHardwareMonitor's (or OpenHardwareMonitor's) `data.json` tree.
+pub fn parse_lhm(json: &serde_json::Value) -> Option<Readings> {
+    struct Sensor {
+        id: String,
+        text: String,
+        kind: String,
+        value: f64,
+    }
+    fn walk(node: &serde_json::Value, depth: usize, out: &mut Vec<Sensor>) {
+        if depth > 16 || out.len() > 4096 {
+            return;
+        }
+        let id = node.get("SensorId").and_then(|v| v.as_str()).unwrap_or("");
+        let value = node.get("Value").and_then(|v| v.as_str()).and_then(lhm_number);
+        if let (false, Some(value)) = (id.is_empty(), value) {
+            out.push(Sensor {
+                id: id.to_ascii_lowercase(),
+                text: node.get("Text").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
+                kind: node.get("Type").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
+                value,
+            });
+        }
+        if let Some(children) = node.get("Children").and_then(|v| v.as_array()) {
+            for child in children {
+                walk(child, depth + 1, out);
+            }
+        }
+    }
+    let mut sensors = Vec::new();
+    walk(json, 0, &mut sensors);
+    if sensors.is_empty() {
+        return None;
+    }
+    let cpu = |s: &&Sensor| s.id.contains("cpu/") && !s.id.contains("gpu");
+    let gpu = |s: &&Sensor| s.id.starts_with("/gpu");
+    // The preferred sensor by name, else the first of the kind.
+    let pick = |filter: &dyn Fn(&&Sensor) -> bool, kind: &str, names: &[&str]| -> Option<f64> {
+        let of_kind: Vec<&Sensor> = sensors.iter().filter(|s| filter(s) && s.kind == kind).collect();
+        names
+            .iter()
+            .find_map(|n| of_kind.iter().find(|s| s.text.contains(n)))
+            .or(of_kind.first())
+            .map(|s| s.value)
+    };
+    let mem_used = sensors
+        .iter()
+        .find(|s| s.id.contains("/ram/") && s.kind == "Data" && s.text.contains("Used"))
+        .map(|s| s.value);
+    let mem_load = sensors
+        .iter()
+        .find(|s| s.id.contains("/ram/") && s.kind == "Load")
+        .map(|s| s.value);
+    Some(Readings {
+        cpu_load: pick(&cpu, "Load", &["CPU Total"]).and_then(|v| sane(v, 0.0, 100.0)),
+        cpu_temp: pick(&cpu, "Temperature", &["Package", "Tctl", "Tdie", "Core Average"])
+            .and_then(|v| sane(v, 1.0, 150.0)),
+        gpu_load: pick(&gpu, "Load", &["GPU Core", "D3D 3D"]).and_then(|v| sane(v, 0.0, 100.0)),
+        gpu_temp: pick(&gpu, "Temperature", &["GPU Core", "GPU Hot Spot"]).and_then(|v| sane(v, 1.0, 150.0)),
+        // LHM reports memory in GB (2^30 bytes).
+        ram_used_gb: mem_used.and_then(|v| sane(v * 1.073_741_824, 0.01, 1.0e6)),
+        ram_load: mem_load.and_then(|v| sane(v, 0.0, 100.0)),
+        fps: None,
+    })
+}
+
+/// The memory a CPU-load sample needs: idle, kernel (includes idle) and user time from `GetSystemTimes`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CpuTimes {
+    pub idle: u64,
+    pub kernel: u64,
+    pub user: u64,
+}
+
+/// Load in percent between two samples.
+pub fn cpu_load(prev: CpuTimes, now: CpuTimes) -> Option<f32> {
+    let idle = now.idle.checked_sub(prev.idle)?;
+    let total = now.kernel.checked_sub(prev.kernel)? + now.user.checked_sub(prev.user)?;
+    (total > 0).then(|| (100.0 * (1.0 - idle as f64 / total as f64)).clamp(0.0, 100.0) as f32)
+}
+
+/// Keeps the last two minutes of load for the History style.
+pub const HISTORY: usize = 120;
+
+fn push_history(h: &mut Vec<f32>, v: Option<f32>) {
+    if let Some(v) = v {
+        h.push(v);
+        if h.len() > HISTORY {
+            h.remove(0);
+        }
+    }
+}
+
+/// Combine GxOled's own measurements (first) with the sensor apps (in the order given) into what the OLED shows.
+pub fn combine(
+    native: &Readings,
+    apps: &[Readings],
+    ram_total_gb: Option<f32>,
+    show_fps: bool,
+    history: &mut (Vec<f32>, Vec<f32>),
+) -> HwStats {
+    let mut all = native.clone();
+    for r in apps {
+        all = all.or(r);
+    }
+    push_history(&mut history.0, all.cpu_load);
+    push_history(&mut history.1, all.gpu_load);
+    HwStats {
+        cpu_load: all.cpu_load,
+        cpu_temp: all.cpu_temp,
+        gpu_load: all.gpu_load,
+        gpu_temp: all.gpu_temp,
+        ram_used_gb: all.ram_used_gb,
+        ram_total_gb,
+        ram_load: all.ram_load,
+        fps: all.fps,
+        show_fps,
+        cpu_history: history.0.clone(),
+        gpu_history: history.1.clone(),
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use win::Monitor;
+
+#[cfg(target_os = "windows")]
+mod win {
+    use super::*;
+    use crate::widgets::MonitorSettings;
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, FILETIME, HMODULE},
+        System::{
+            LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+            Memory::{
+                FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualQuery,
+            },
+            Performance::{
+                PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+                PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+            },
+            SystemInformation::{GetTickCount, GlobalMemoryStatusEx, MEMORYSTATUSEX},
+            Threading::GetSystemTimes,
+        },
+        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+    };
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// A read-only copy of a named shared memory, at most `limit` bytes (the size of the view, as Windows reports
+    /// it, bounds the copy, so a short mapping is never read past its end).
+    fn read_mapping(name: &str, limit: usize) -> Option<Vec<u8>> {
+        unsafe {
+            let handle = OpenFileMappingW(FILE_MAP_READ, 0, wide(name).as_ptr());
+            if handle.is_null() {
+                return None;
+            }
+            let view = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 0);
+            let result = if view.Value.is_null() {
+                None
+            } else {
+                let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+                let ok = VirtualQuery(view.Value, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) != 0;
+                let len = if ok { info.RegionSize.min(limit) } else { 0 };
+                let copy = (len > 0).then(|| std::slice::from_raw_parts(view.Value as *const u8, len).to_vec());
+                UnmapViewOfFile(view);
+                copy
+            };
+            CloseHandle(handle);
+            result
+        }
+    }
+
+    fn filetime(f: FILETIME) -> u64 {
+        ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64
+    }
+
+    fn cpu_times() -> Option<CpuTimes> {
+        let mut t = [FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        }; 3];
+        let ok = unsafe { GetSystemTimes(&mut t[0], &mut t[1], &mut t[2]) } != 0;
+        ok.then(|| CpuTimes {
+            idle: filetime(t[0]),
+            kernel: filetime(t[1]),
+            user: filetime(t[2]),
+        })
+    }
+
+    /// (used GB, total GB, load %), in GB of 10^9 bytes like the designs.
+    fn memory() -> Option<(f32, f32, f32)> {
+        let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 || m.ullTotalPhys == 0 {
+            return None;
+        }
+        let total = m.ullTotalPhys as f64 / 1e9;
+        let used = (m.ullTotalPhys - m.ullAvailPhys) as f64 / 1e9;
+        Some((used as f32, total as f32, m.dwMemoryLoad as f32))
+    }
+
+    fn foreground_pid() -> u32 {
+        let mut pid = 0u32;
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if !hwnd.is_null() {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+            }
+        }
+        pid
+    }
+
+    /// The NVIDIA management library of the installed driver.
+    struct Nvml {
+        _lib: HMODULE,
+        device: *mut core::ffi::c_void,
+        temperature: unsafe extern "C" fn(*mut core::ffi::c_void, u32, *mut u32) -> i32,
+        utilization: unsafe extern "C" fn(*mut core::ffi::c_void, *mut [u32; 2]) -> i32,
+    }
+
+    impl Nvml {
+        fn load() -> Option<Nvml> {
+            unsafe {
+                // System32 only: a nvml.dll next to GxOled or in the current folder is never loaded.
+                let lib = LoadLibraryExW(
+                    wide("nvml.dll").as_ptr(),
+                    std::ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                );
+                if lib.is_null() {
+                    return None;
+                }
+                let sym = |name: &[u8]| GetProcAddress(lib, name.as_ptr());
+                let init: unsafe extern "C" fn() -> i32 = std::mem::transmute(sym(b"nvmlInit_v2\0")?);
+                let handle: unsafe extern "C" fn(u32, *mut *mut core::ffi::c_void) -> i32 =
+                    std::mem::transmute(sym(b"nvmlDeviceGetHandleByIndex_v2\0")?);
+                let temperature = std::mem::transmute(sym(b"nvmlDeviceGetTemperature\0")?);
+                let utilization = std::mem::transmute(sym(b"nvmlDeviceGetUtilizationRates\0")?);
+                if init() != 0 {
+                    return None;
+                }
+                let mut device = std::ptr::null_mut();
+                if handle(0, &mut device) != 0 || device.is_null() {
+                    return None;
+                }
+                Some(Nvml {
+                    _lib: lib,
+                    device,
+                    temperature,
+                    utilization,
+                })
+            }
+        }
+
+        fn read(&self) -> Readings {
+            let mut t = 0u32;
+            let mut u = [0u32; 2];
+            unsafe {
+                Readings {
+                    gpu_temp: ((self.temperature)(self.device, 0, &mut t) == 0)
+                        .then_some(t as f64)
+                        .and_then(|v| sane(v, 1.0, 150.0)),
+                    gpu_load: ((self.utilization)(self.device, &mut u) == 0)
+                        .then_some(u[0] as f64)
+                        .and_then(|v| sane(v, 0.0, 100.0)),
+                    ..Readings::default()
+                }
+            }
+        }
+    }
+
+    /// GPU load of any vendor: the sum of the "3D" engine utilization of all processes (Windows 10 1709+).
+    struct GpuCounter {
+        query: *mut core::ffi::c_void,
+        counter: *mut core::ffi::c_void,
+    }
+
+    impl GpuCounter {
+        fn open() -> Option<GpuCounter> {
+            unsafe {
+                let mut query = std::ptr::null_mut();
+                if PdhOpenQueryW(std::ptr::null(), 0, &mut query) != 0 {
+                    return None;
+                }
+                let mut counter = std::ptr::null_mut();
+                let path = wide("\\GPU Engine(*engtype_3D)\\Utilization Percentage");
+                if PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) != 0 {
+                    PdhCloseQuery(query);
+                    return None;
+                }
+                PdhCollectQueryData(query);
+                Some(GpuCounter { query, counter })
+            }
+        }
+
+        fn read(&self) -> Option<f32> {
+            unsafe {
+                if PdhCollectQueryData(self.query) != 0 {
+                    return None;
+                }
+                let (mut size, mut count) = (0u32, 0u32);
+                PdhGetFormattedCounterArrayW(
+                    self.counter,
+                    PDH_FMT_DOUBLE,
+                    &mut size,
+                    &mut count,
+                    std::ptr::null_mut(),
+                );
+                if size == 0 || size > 4 << 20 {
+                    return None;
+                }
+                // u64 storage keeps the items (which hold pointers and doubles) aligned.
+                let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+                let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+                if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, items) != 0 {
+                    return None;
+                }
+                let total: f64 = std::slice::from_raw_parts(items, count as usize)
+                    .iter()
+                    .filter(|i| i.FmtValue.CStatus == 0)
+                    .map(|i| i.FmtValue.Anonymous.doubleValue)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .sum();
+                Some(total.clamp(0.0, 100.0) as f32)
+            }
+        }
+    }
+
+    impl Drop for GpuCounter {
+        fn drop(&mut self) {
+            unsafe {
+                PdhCloseQuery(self.query);
+            }
+        }
+    }
+
+    /// LibreHardwareMonitor's web server on this PC. Connection refused (not running) costs a moment only, and
+    /// after a failure the next attempt waits 10 seconds.
+    fn lhm_json() -> Option<serde_json::Value> {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 8085));
+        let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(150)).ok()?;
+        stream.set_read_timeout(Some(Duration::from_millis(600))).ok()?;
+        stream.set_write_timeout(Some(Duration::from_millis(300))).ok()?;
+        stream
+            .write_all(b"GET /data.json HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .ok()?;
+        let mut body = Vec::new();
+        stream.take(4 << 20).read_to_end(&mut body).ok()?;
+        let start = body.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+        if !body.starts_with(b"HTTP/1.") || !body[..start].windows(4).any(|w| w == b" 200") {
+            return None;
+        }
+        serde_json::from_slice(&body[start..]).ok()
+    }
+
+    /// Samples everything the settings allow, once a second.
+    pub struct Monitor {
+        settings: MonitorSettings,
+        prev_cpu: Option<CpuTimes>,
+        nvml: Option<Nvml>,
+        nvml_tried: bool,
+        gpu_counter: Option<GpuCounter>,
+        gpu_counter_tried: bool,
+        lhm_retry: Instant,
+        history: (Vec<f32>, Vec<f32>),
+    }
+
+    impl Monitor {
+        pub fn new(settings: MonitorSettings) -> Monitor {
+            Monitor {
+                settings,
+                prev_cpu: cpu_times(),
+                nvml: None,
+                nvml_tried: false,
+                gpu_counter: None,
+                gpu_counter_tried: false,
+                lhm_retry: Instant::now(),
+                history: (Vec::new(), Vec::new()),
+            }
+        }
+
+        pub fn sample(&mut self) -> HwStats {
+            let now = cpu_times();
+            let mut native = Readings {
+                cpu_load: self.prev_cpu.zip(now).and_then(|(a, b)| cpu_load(a, b)),
+                ..Readings::default()
+            };
+            self.prev_cpu = now.or(self.prev_cpu);
+            let mem = memory();
+            if let Some((used, _, load)) = mem {
+                native.ram_used_gb = Some(used);
+                native.ram_load = Some(load);
+            }
+            if !self.nvml_tried {
+                self.nvml_tried = true;
+                self.nvml = Nvml::load();
+            }
+            if let Some(n) = &self.nvml {
+                native = native.or(&n.read());
+            }
+            if native.gpu_load.is_none() {
+                if !self.gpu_counter_tried {
+                    self.gpu_counter_tried = true;
+                    self.gpu_counter = GpuCounter::open();
+                }
+                native.gpu_load = self.gpu_counter.as_ref().and_then(GpuCounter::read);
+            }
+            let s = self.settings;
+            let mut apps = Vec::new();
+            if s.rtss {
+                if let Some(mem) = read_mapping("RTSSSharedMemoryV2", 4 << 20) {
+                    let fps = parse_rtss(&mem, foreground_pid(), unsafe { GetTickCount() });
+                    apps.push(Readings {
+                        fps,
+                        ..Readings::default()
+                    });
+                }
+            }
+            if s.hwinfo {
+                if let Some(r) = read_mapping("Global\\HWiNFO_SENS_SM2", 16 << 20).and_then(|m| parse_hwinfo(&m)) {
+                    apps.push(r);
+                }
+            }
+            if s.aida64 {
+                if let Some(r) = read_mapping("AIDA64_SensorValues", 1 << 20).and_then(|m| parse_aida64(&cstr(&m))) {
+                    apps.push(r);
+                }
+            }
+            if s.lhm && Instant::now() >= self.lhm_retry {
+                match lhm_json().as_ref().and_then(parse_lhm) {
+                    Some(r) => apps.push(r),
+                    None => self.lhm_retry = Instant::now() + Duration::from_secs(10),
+                }
+            }
+            combine(&native, &apps, mem.map(|m| m.1), s.show_fps, &mut self.history)
+        }
+    }
+
+    // SAFETY: the NVML handle and the PDH query are used only by the thread that owns the Monitor.
+    unsafe impl Send for Monitor {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(b: &mut [u8], off: usize, v: u32) {
+        b[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    #[test]
+    fn rtss_picks_the_foreground_game() {
+        let (entry, offset, n) = (512usize, 128usize, 3usize);
+        let mut mem = vec![0u8; offset + entry * n];
+        put(&mut mem, 0, 0x5254_5353);
+        put(&mut mem, 4, 0x0002_0013);
+        put(&mut mem, 8, entry as u32);
+        put(&mut mem, 12, offset as u32);
+        put(&mut mem, 16, n as u32);
+        let app = |mem: &mut Vec<u8>, i: usize, pid: u32, t1: u32, frames: u32| {
+            let b = offset + i * entry;
+            put(mem, b, pid);
+            put(mem, b + 268, t1 - 1000);
+            put(mem, b + 272, t1);
+            put(mem, b + 276, frames);
+        };
+        app(&mut mem, 0, 100, 50_000, 60);
+        app(&mut mem, 1, 200, 49_900, 144);
+        assert_eq!(parse_rtss(&mem, 200, 50_100), Some(144.0), "the game in front wins");
+        assert_eq!(parse_rtss(&mem, 999, 50_100), Some(60.0), "else the latest measurement");
+        assert_eq!(parse_rtss(&mem, 200, 90_000), None, "stale numbers are dropped");
+        put(&mut mem, 0, 0x4445_4144);
+        assert_eq!(parse_rtss(&mem, 200, 50_100), None, "not RTSS");
+        assert_eq!(parse_rtss(&mem[..10], 200, 50_100), None, "short");
+    }
+
+    #[test]
+    fn hwinfo_readings_are_found_by_label() {
+        let (size, offset) = (hwinfo::READING_MIN + 256, 64usize);
+        let rows: [(u32, &str, &str, f64); 7] = [
+            (1, "CPU Package", "°C", 56.2),
+            (1, "GPU Temperature", "°C", 61.8),
+            (7, "Total CPU Usage", "%", 38.0),
+            (7, "GPU Core Load", "%", 84.0),
+            (7, "Physical Memory Load", "%", 57.0),
+            (0, "Physical Memory Used", "MB", 17_548.0),
+            (8, "Framerate (Presented)", "FPS", 143.7),
+        ];
+        let mut mem = vec![0u8; offset + size * rows.len()];
+        mem[0..4].copy_from_slice(b"SiWH");
+        put(&mut mem, 32, offset as u32);
+        put(&mut mem, 36, size as u32);
+        put(&mut mem, 40, rows.len() as u32);
+        for (i, (kind, label, unit, value)) in rows.iter().enumerate() {
+            let b = offset + i * size;
+            put(&mut mem, b, *kind);
+            mem[b + 12..b + 12 + label.len()].copy_from_slice(label.as_bytes());
+            mem[b + hwinfo::R_UNIT..b + hwinfo::R_UNIT + unit.len()].copy_from_slice(unit.as_bytes());
+            mem[b + hwinfo::R_VALUE..b + hwinfo::R_VALUE + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        let r = parse_hwinfo(&mem).unwrap();
+        assert_eq!(
+            (r.cpu_temp, r.gpu_temp, r.cpu_load, r.gpu_load),
+            (Some(56.2), Some(61.8), Some(38.0), Some(84.0))
+        );
+        assert_eq!((r.ram_load, r.fps.map(|f| f.round())), (Some(57.0), Some(144.0)));
+        assert!((r.ram_used_gb.unwrap() - 18.4).abs() < 0.05, "{:?}", r.ram_used_gb);
+        mem[0..4].copy_from_slice(b"DEAD");
+        assert_eq!(parse_hwinfo(&mem), None, "HWiNFO stopped publishing");
+        // A count beyond the buffer is not read past its end.
+        mem[0..4].copy_from_slice(b"HWiS");
+        put(&mut mem, 40, 1_000_000);
+        assert!(parse_hwinfo(&mem).is_some());
+    }
+
+    #[test]
+    fn aida64_ids_are_mapped() {
+        let text = "<sys><id>SCPUUTI</id><label>CPU Utilization</label><value>12</value></sys>\
+                    <temp><id>TCPUPKG</id><label>CPU Package</label><value>55,5</value></temp>\
+                    <temp><id>TGPU1</id><label>GPU</label><value>62</value></temp>\
+                    <sys><id>SGPU1UTI</id><label>GPU1 Utilization</label><value>84</value></sys>\
+                    <sys><id>SUSEDMEM</id><label>Used Memory</label><value>17548</value></sys>\
+                    <sys><id>SMEMUTI</id><label>Memory Utilization</label><value>57</value></sys>\
+                    <sys><id>SRTSSFPS</id><label>RTSS FPS</label><value>144</value></sys>";
+        let r = parse_aida64(text).unwrap();
+        assert_eq!(
+            (r.cpu_load, r.cpu_temp, r.gpu_temp, r.gpu_load, r.ram_load, r.fps),
+            (Some(12.0), Some(55.5), Some(62.0), Some(84.0), Some(57.0), Some(144.0))
+        );
+        assert_eq!(parse_aida64("nothing here"), None);
+        assert_eq!(
+            parse_aida64("<id>TCPU</id><value>9999</value>").unwrap().cpu_temp,
+            None,
+            "implausible"
+        );
+    }
+
+    #[test]
+    fn lhm_tree_is_searched() {
+        let json = serde_json::json!({"Text": "Sensor", "Children": [{"Text": "PC", "Children": [
+            {"Text": "AMD Ryzen 7", "Children": [
+                {"Text": "Temperatures", "Children": [
+                    {"Text": "Core (Tctl/Tdie)", "SensorId": "/amdcpu/0/temperature/2", "Type": "Temperature", "Value": "56,0 °C"}]},
+                {"Text": "Load", "Children": [
+                    {"Text": "CPU Total", "SensorId": "/amdcpu/0/load/0", "Type": "Load", "Value": "38.0 %"}]}]},
+            {"Text": "NVIDIA GeForce", "Children": [
+                {"Text": "GPU Core", "SensorId": "/gpu-nvidia/0/temperature/0", "Type": "Temperature", "Value": "62.0 °C"},
+                {"Text": "GPU Core", "SensorId": "/gpu-nvidia/0/load/0", "Type": "Load", "Value": "84.0 %"}]},
+            {"Text": "Memory", "Children": [
+                {"Text": "Memory", "SensorId": "/ram/load/0", "Type": "Load", "Value": "57.0 %"},
+                {"Text": "Memory Used", "SensorId": "/ram/data/0", "Type": "Data", "Value": "17.1 GB"}]}]}]});
+        let r = parse_lhm(&json).unwrap();
+        assert_eq!(
+            (r.cpu_temp, r.cpu_load, r.gpu_temp, r.gpu_load, r.ram_load),
+            (Some(56.0), Some(38.0), Some(62.0), Some(84.0), Some(57.0))
+        );
+        assert!((r.ram_used_gb.unwrap() - 18.36).abs() < 0.05);
+        assert_eq!(parse_lhm(&serde_json::json!({"Text": "empty"})), None);
+    }
+
+    #[test]
+    fn cpu_load_and_combination() {
+        let a = CpuTimes {
+            idle: 100,
+            kernel: 200,
+            user: 100,
+        };
+        let b = CpuTimes {
+            idle: 160,
+            kernel: 260,
+            user: 140,
+        };
+        assert_eq!(cpu_load(a, b), Some(40.0));
+        assert_eq!(cpu_load(b, a), None, "times never run backwards");
+        let native = Readings {
+            cpu_load: Some(40.0),
+            ..Readings::default()
+        };
+        let hw = Readings {
+            cpu_load: Some(99.0),
+            cpu_temp: Some(55.0),
+            ..Readings::default()
+        };
+        let mut hist = (Vec::new(), Vec::new());
+        let s = combine(&native, &[hw], Some(32.0), true, &mut hist);
+        assert_eq!(
+            (s.cpu_load, s.cpu_temp, s.ram_total_gb),
+            (Some(40.0), Some(55.0), Some(32.0)),
+            "GxOled's own load wins"
+        );
+        for _ in 0..200 {
+            combine(&native, &[], None, false, &mut hist);
+        }
+        assert_eq!(hist.0.len(), HISTORY);
+    }
+}

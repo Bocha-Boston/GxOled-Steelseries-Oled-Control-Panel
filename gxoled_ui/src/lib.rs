@@ -292,6 +292,11 @@ impl Ui {
                     let st = &self.model.studio;
                     blit_mono(&mut self.frame, bw, bh, dst, clip_top, radius, &st.mono, st.mono_w, st.mono_h);
                 }
+                OverlayKind::Thumb(id) => {
+                    if let Some(px) = self.model.thumb(id) {
+                        blit_mono(&mut self.frame, bw, bh, dst, clip_top, radius, px, OLED_W, OLED_H);
+                    }
+                }
             }
         }
     }
@@ -552,7 +557,32 @@ impl Ui {
         }
     }
 
+    /// A typed character (WM_CHAR). While the calculator runs and the Widgets page is shown, digits, operators,
+    /// parentheses, the point / comma, `=`, Enter and Backspace go to the calculator; returns `true` then.
+    pub fn char_typed(&mut self, c: char) -> bool {
+        if self.model.page != model::Page::Widgets || !self.model.checked.contains(&ids::WIDGET_CALC_ON) {
+            return false;
+        }
+        let key = match c {
+            '0'..='9' | '+' | '-' | '*' | '/' | '(' | ')' | '=' => c,
+            'x' | 'X' => '*',
+            '.' | ',' => '.',
+            '\u{8}' => '<',
+            'c' | 'C' => 'C',
+            // Enter arrives as a key (see `key_down`); its character is ignored here.
+            _ => return false,
+        };
+        // ')' is typed but has no keypad button of its own.
+        self.events.push(UiEvent::CalcKey(key));
+        true
+    }
+
     pub fn key_down(&mut self, key: Key) {
+        if key == Key::Enter && self.model.page == model::Page::Widgets && self.model.checked.contains(&ids::WIDGET_CALC_ON) {
+            // While the calculator runs, Enter is its "=" (not a click on the focused button).
+            self.events.push(UiEvent::CalcKey('='));
+            return;
+        }
         match key {
             Key::Escape => self.events.push(UiEvent::Close),
             Key::Tab { shift } => self.move_focus(if shift { -1 } else { 1 }),

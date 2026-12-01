@@ -1,4 +1,4 @@
-use super::{Media, OSFeatures};
+use super::{Media, OSFeatures, Timeline};
 use mpris::{PlaybackStatus, PlayerFinder};
 
 mod wayland;
@@ -38,10 +38,16 @@ impl OSFeatures for OSImpl {
         let artists = meta.artists()?;
         let artist = artists.first()?;
         let title = meta.title()?;
-        Some(Media {
-            title: title.to_string(),
-            artist: artist.to_string(),
-        })
+        let mut media = Media::new(title.to_string(), artist.to_string());
+        if let (Some(length), Ok(position)) = (meta.length(), player.get_position()) {
+            media.timeline = Some(Timeline {
+                position_ms: position.as_millis() as u64,
+                duration_ms: length.as_millis() as u64,
+                rate: player.get_playback_rate().unwrap_or(1.0) as f32,
+                sampled: std::time::Instant::now(),
+            });
+        }
+        Some(media)
     }
 
     fn supports_idle(&self) -> bool {

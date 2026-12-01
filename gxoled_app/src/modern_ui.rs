@@ -20,8 +20,8 @@ use gxoled_ui::{
 };
 
 use super::{
-    ClockBurnInMode, Config, ConfigClockStyle, ConfigLanguage, ConfigQuitMode, ConfigShiftMode, ConfigTheme, ConfigTimeMode,
-    ConfigUiMode, ConfigUiStyle, GoAnimation, MenuEvent, StatusNotifyMode,
+    ClockBurnInMode, Config, ConfigClockStyle, ConfigLanguage, ConfigMediaStyle, ConfigQuitMode, ConfigShiftMode, ConfigTheme,
+    ConfigTimeMode, ConfigUiMode, ConfigUiStyle, GoAnimation, MenuEvent, StatusNotifyMode,
     modern_window::{self, Kind},
     settings_window::{self as classic, ProfileEntry},
 };
@@ -35,6 +35,8 @@ struct Snapshot {
     running: Option<(GoAnimation, Option<String>)>,
     language: ConfigLanguage,
     theme: ConfigTheme,
+    /// What the gallery previews depend on: 12-hour clock, Turkish.
+    thumbs_for: (bool, bool),
 }
 
 struct EditorCtx {
@@ -63,6 +65,8 @@ thread_local! {
     static BRIDGE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
     /// A modal dialog is running (its nested message loop could otherwise deliver a second click).
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// The (12-hour, Turkish) the settings window's gallery previews were drawn for.
+    static THUMBS_FOR: Cell<Option<(bool, bool)>> = const { Cell::new(None) };
 }
 
 fn with_bridge<R>(f: impl FnOnce(&mut Bridge) -> R) -> Option<R> {
@@ -95,13 +99,8 @@ fn snapshot(c: &Config) -> Snapshot {
             ConfigUiMode::Window => ids::MODE_WINDOW,
             ConfigUiMode::Hybrid => ids::MODE_HYBRID,
         },
-        match c.clock_style {
-            ConfigClockStyle::DigitalOriginal => ids::STYLE_DIGITAL,
-            ConfigClockStyle::DigitalBold => ids::STYLE_DIGITAL_BOLD,
-            ConfigClockStyle::AnalogRound => ids::STYLE_ANALOG_ROUND,
-            ConfigClockStyle::AnalogSquare => ids::STYLE_ANALOG_SQUARE,
-            ConfigClockStyle::CasioF91W => ids::STYLE_CASIO,
-        },
+        clock_style_id(c.clock_style),
+        ids::MEDIA_STYLE_BASE + ConfigMediaStyle::ALL.iter().position(|m| *m == c.media_style).unwrap_or(0) as u32,
         match c.time_mode {
             ConfigTimeMode::Off => ids::TIME_OFF,
             ConfigTimeMode::H24 => ids::TIME_24,
@@ -162,9 +161,11 @@ fn snapshot(c: &Config) -> Snapshot {
     match c.widget {
         Some(super::widgets::WidgetKind::ScreenMirror) => checked.push(ids::WIDGET_SCREEN_ON),
         Some(super::widgets::WidgetKind::WebcamMirror) => checked.push(ids::WIDGET_WEBCAM_ON),
+        Some(super::widgets::WidgetKind::SystemMonitor) => checked.push(ids::WIDGET_MONITOR_ON),
+        Some(super::widgets::WidgetKind::Calculator) => checked.push(ids::WIDGET_CALC_ON),
         None => {}
     }
-    checked.extend(super::widgets::ui::checked_ids(&c.screen_mirror, &c.webcam_mirror));
+    checked.extend(super::widgets::ui::checked_ids(&c.screen_mirror, &c.webcam_mirror, &c.monitor, &c.calculator));
     checked.sort_unstable();
     Snapshot {
         checked,
@@ -172,7 +173,77 @@ fn snapshot(c: &Config) -> Snapshot {
         running: c.go_animation.map(|a| (a, c.go_profile_filename.clone())),
         language: c.language,
         theme: c.theme,
+        thumbs_for: (c.time_mode == ConfigTimeMode::H12, c.language == ConfigLanguage::Turkish),
     }
+}
+
+/// The gallery id of a clock style (`ConfigClockStyle::ALL` and `ids::CLOCK_STYLES` share their order).
+fn clock_style_id(style: ConfigClockStyle) -> u32 {
+    let i = ConfigClockStyle::ALL.iter().position(|s| *s == style).unwrap_or(0);
+    ids::CLOCK_STYLES[i]
+}
+
+fn bits(b: &Bitmap) -> Vec<bool> {
+    let mut px = vec![false; 128 * 64];
+    for y in 0..b.h.min(64) {
+        for x in 0..b.w.min(128) {
+            px[y * 128 + x] = b.data[y * b.w + x];
+        }
+    }
+    px
+}
+
+/// Previews of the Clock, Media and System Monitor galleries, drawn with the very code that draws the OLED.
+fn thumbnails(twelve_hour: bool, turkish: bool) -> Vec<(u32, Vec<bool>)> {
+    use gxoled_draw::{media, monitor};
+    let texter = gxoled_draw::TextRenderer::new_pixel_operator();
+    let mut out: Vec<(u32, Vec<bool>)> = ConfigClockStyle::ALL
+        .iter()
+        .map(|style| (clock_style_id(*style), bits(&gxoled_draw::clock_thumbnail(&texter, style.to_draw(), twelve_hour, turkish))))
+        .collect();
+    let track = media::MediaFrame {
+        title: "Midnight City".into(),
+        artist: "M83".into(),
+        kind: media::MediaKind::Music,
+        position_ms: Some(84_000),
+        duration_ms: Some(215_000),
+        playing: true,
+        elapsed_ms: 0,
+    };
+    for (i, style) in ConfigMediaStyle::ALL.iter().enumerate() {
+        let picture = match style.to_draw() {
+            Some(s) => media::render(s, &track),
+            None => {
+                // The classic text: title and artist lines, centred, from y = 12 (as `DrawDevice::add_text` does).
+                let mut b = Bitmap::new(128, 64, false);
+                let mut y = 12isize;
+                for line in texter.render_lines(&format!("{}
+{}", track.title, track.artist)) {
+                    b.blit(&line, (128 - line.w as isize) / 2, y, false);
+                    y += texter.line_height() as isize;
+                }
+                b
+            }
+        };
+        out.push((ids::MEDIA_STYLE_BASE + i as u32, bits(&picture)));
+    }
+    let stats = monitor::HwStats {
+        cpu_load: Some(38.0),
+        cpu_temp: Some(56.0),
+        gpu_load: Some(84.0),
+        gpu_temp: Some(62.0),
+        ram_used_gb: Some(18.4),
+        ram_total_gb: Some(32.0),
+        ram_load: Some(57.0),
+        fps: Some(144.0),
+        show_fps: true,
+        cpu_history: (0..61).map(|i| 35.0 + 18.0 * (i as f32 / 5.0).sin()).collect(),
+        gpu_history: (0..61).map(|i| 62.0 + 25.0 * (i as f32 / 7.0).cos()).collect(),
+    };
+    for (i, style) in super::widgets::MonitorStyle::ALL.iter().enumerate() {
+        out.push((ids::MONITOR_STYLE_BASE + i as u32, bits(&monitor::render(style.to_draw(), &stats))));
+    }
+    out
 }
 
 fn running_index(entries: &[ProfileEntry], running: &Option<(GoAnimation, Option<String>)>) -> Option<usize> {
@@ -186,6 +257,10 @@ fn lang_of(l: ConfigLanguage) -> Lang {
 
 /// Push `snap` into a UI model. `follow_running` moves the list selection to the playing profile.
 fn apply_snapshot(ui: &mut Ui, snap: &Snapshot, entries: &[ProfileEntry], follow_running: bool) {
+    if ui.model.thumbs.is_empty() || THUMBS_FOR.with(|t| t.get()) != Some(snap.thumbs_for) {
+        ui.model.thumbs = thumbnails(snap.thumbs_for.0, snap.thumbs_for.1);
+        THUMBS_FOR.with(|t| t.set(Some(snap.thumbs_for)));
+    }
     ui.model.checked = snap.checked.clone();
     ui.model.brightness = snap.brightness;
     ui.model.lang = lang_of(snap.language);
@@ -496,6 +571,7 @@ fn on_event(kind: Kind, event: UiEvent) {
             with_bridge(|b| b.selected = row);
         }
         (Kind::Settings, UiEvent::Action(id)) => settings_action(id),
+        (Kind::Settings, UiEvent::CalcKey(c)) => send(MenuEvent::CalcKey(c)),
         (Kind::Editor, UiEvent::Action(id)) => editor_action(id),
         _ => {}
     }
@@ -512,6 +588,12 @@ fn menu_event_for(id: u32) -> Option<MenuEvent> {
         ids::STYLE_ANALOG_ROUND => MenuEvent::SetClockStyle(ConfigClockStyle::AnalogRound),
         ids::STYLE_ANALOG_SQUARE => MenuEvent::SetClockStyle(ConfigClockStyle::AnalogSquare),
         ids::STYLE_CASIO => MenuEvent::SetClockStyle(ConfigClockStyle::CasioF91W),
+        id if ids::CLOCK_STYLES.contains(&id) => {
+            MenuEvent::SetClockStyle(ConfigClockStyle::ALL[ids::CLOCK_STYLES.iter().position(|s| *s == id).unwrap_or(0)])
+        }
+        id if (ids::MEDIA_STYLE_BASE..ids::MEDIA_STYLE_BASE + ids::MEDIA_STYLE_COUNT).contains(&id) => {
+            MenuEvent::SetMediaStyle(ConfigMediaStyle::ALL[(id - ids::MEDIA_STYLE_BASE) as usize])
+        }
         ids::TIME_OFF => MenuEvent::SetTimeMode(ConfigTimeMode::Off),
         ids::TIME_24 => MenuEvent::SetTimeMode(ConfigTimeMode::H24),
         ids::TIME_12 => MenuEvent::SetTimeMode(ConfigTimeMode::H12),
@@ -544,6 +626,11 @@ fn menu_event_for(id: u32) -> Option<MenuEvent> {
         ids::VISUALIZER => MenuEvent::ToggleVisualizer,
         ids::WIDGET_SCREEN => MenuEvent::ToggleWidget(super::widgets::WidgetKind::ScreenMirror),
         ids::WIDGET_WEBCAM => MenuEvent::ToggleWidget(super::widgets::WidgetKind::WebcamMirror),
+        ids::WIDGET_MONITOR => MenuEvent::ToggleWidget(super::widgets::WidgetKind::SystemMonitor),
+        ids::WIDGET_CALC => MenuEvent::ToggleWidget(super::widgets::WidgetKind::Calculator),
+        // The keypad's one parenthesis key opens or closes ('p', see `native::calc_key_of`).
+        id if ids::calc_key(id) == Some('(') => MenuEvent::CalcKey('p'),
+        id if ids::calc_key(id).is_some() => MenuEvent::CalcKey(ids::calc_key(id).unwrap_or('C')),
         id if ids::is_widget_setting(id) => MenuEvent::WidgetSetting(id),
         id if (ids::VOLUME_HOLD_BASE..ids::VOLUME_HOLD_BASE + super::VOLUME_OSD_HOLD_CHOICES_MS.len() as u32).contains(&id) => {
             MenuEvent::SetVolumeOsdHold(super::VOLUME_OSD_HOLD_CHOICES_MS[(id - ids::VOLUME_HOLD_BASE) as usize])

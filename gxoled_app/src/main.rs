@@ -19,6 +19,12 @@ mod widgets;
 mod webcam;
 #[cfg(target_os = "windows")]
 mod sources;
+// v0.8.0: System Monitor (sensor readings) and Calculator widgets, drawn by GxOled.
+mod hwmon;
+#[cfg(target_os = "windows")]
+mod native;
+#[cfg(target_os = "windows")]
+mod calc_input;
 
 use chrono::{DateTime, Local, TimeDelta, Timelike};
 use gxoled_draw::{ClockStyle as DrawClockStyle, DrawDevice, DrawEvent, DrawLayer, LayerId, ShiftMode, TextRenderer, bitmap_from_memory};
@@ -83,8 +89,44 @@ enum ConfigClockStyle {
     AnalogRound,
     AnalogSquare,
     CasioF91W,
+    // v0.8.0: the designs recreated from OLED_Customizer (gxoled_draw::designs).
+    CleanDigital,
+    BigBold,
+    SplitTech,
+    RightCalendar,
+    ModernAnalog,
+    ModernSquare,
+    MinimalPill,
 }
 impl ConfigClockStyle {
+    /// Every style, in the order of the clock gallery and the tray menu.
+    const ALL: [ConfigClockStyle; 12] = [
+        Self::DigitalOriginal,
+        Self::DigitalBold,
+        Self::AnalogRound,
+        Self::AnalogSquare,
+        Self::CasioF91W,
+        Self::CleanDigital,
+        Self::BigBold,
+        Self::SplitTech,
+        Self::RightCalendar,
+        Self::ModernAnalog,
+        Self::ModernSquare,
+        Self::MinimalPill,
+    ];
+    fn design(self) -> Option<gxoled_draw::designs::Design> {
+        use gxoled_draw::designs::Design;
+        Some(match self {
+            Self::CleanDigital => Design::CleanDigital,
+            Self::BigBold => Design::BigBold,
+            Self::SplitTech => Design::SplitTech,
+            Self::RightCalendar => Design::RightCalendar,
+            Self::ModernAnalog => Design::ModernAnalog,
+            Self::ModernSquare => Design::ModernSquare,
+            Self::MinimalPill => Design::MinimalPill,
+            _ => return None,
+        })
+    }
     fn to_draw(self) -> DrawClockStyle {
         match self {
             Self::DigitalOriginal => DrawClockStyle::DigitalOriginal,
@@ -92,10 +134,76 @@ impl ConfigClockStyle {
             Self::AnalogRound => DrawClockStyle::AnalogRound,
             Self::AnalogSquare => DrawClockStyle::AnalogSquare,
             Self::CasioF91W => DrawClockStyle::CasioF91W,
+            other => DrawClockStyle::Design(other.design().expect("every other style is a design")),
         }
     }
     fn is_analog(self) -> bool {
         matches!(self, Self::AnalogRound | Self::AnalogSquare)
+    }
+    /// Styles that cover the whole screen and therefore never move for burn-in protection (the pixel shift still
+    /// applies) and leave no room for the headset status icon.
+    fn is_full_screen(self) -> bool {
+        matches!(self, Self::CasioF91W | Self::MinimalPill)
+    }
+    /// (English, Turkish) name, as in the gallery.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::DigitalOriginal => ("Digital Standard", "Dijital Standart"),
+            Self::DigitalBold => ("Digital Big", "Dijital Büyük"),
+            Self::AnalogRound => ("Round", "Yuvarlak"),
+            Self::AnalogSquare => ("Square", "Kare"),
+            Self::CasioF91W => ("Casio Digital Dial", "Casio Dijital Kadran"),
+            Self::CleanDigital => ("Clean Digital", "Sade Dijital"),
+            Self::BigBold => ("Big Bold", "Büyük Kalın"),
+            Self::SplitTech => ("Split Tech", "Takvimli Sol"),
+            Self::RightCalendar => ("Right Calendar", "Takvimli Sağ"),
+            Self::ModernAnalog => ("Modern Analog", "Modern Analog"),
+            Self::ModernSquare => ("Modern Square", "Modern Kare"),
+            Self::MinimalPill => ("Minimal Pill (media bar)", "Minimal Çerçeve (medya çubuğu)"),
+        }
+    }
+    /// The tray entry's initial (English) title; `translate_tray` sets the language.
+    fn tray_title(self) -> &'static CStr {
+        match self {
+            Self::DigitalOriginal => c"Digital Standard",
+            Self::DigitalBold => c"Digital Big",
+            Self::AnalogRound => c"Round",
+            Self::AnalogSquare => c"Square",
+            Self::CasioF91W => c"Casio Digital Dial",
+            Self::CleanDigital => c"Clean Digital",
+            Self::BigBold => c"Big Bold",
+            Self::SplitTech => c"Split Tech",
+            Self::RightCalendar => c"Right Calendar",
+            Self::ModernAnalog => c"Modern Analog",
+            Self::ModernSquare => c"Modern Square",
+            Self::MinimalPill => c"Minimal Pill (media bar)",
+        }
+    }
+}
+
+/// How the playing media looks (Media page, v0.8.0). `Classic` is the title / artist text of earlier versions.
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+enum ConfigMediaStyle {
+    #[default]
+    Classic,
+    ModernCard,
+    CompactBar,
+    CenteredStudio,
+    UltraMinimal,
+}
+impl ConfigMediaStyle {
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    const ALL: [ConfigMediaStyle; 5] = [Self::Classic, Self::ModernCard, Self::CompactBar, Self::CenteredStudio, Self::UltraMinimal];
+    fn to_draw(self) -> Option<gxoled_draw::media::MediaStyle> {
+        use gxoled_draw::media::MediaStyle;
+        Some(match self {
+            Self::Classic => return None,
+            Self::ModernCard => MediaStyle::ModernCard,
+            Self::CompactBar => MediaStyle::CompactBar,
+            Self::CenteredStudio => MediaStyle::CenteredStudio,
+            Self::UltraMinimal => MediaStyle::UltraMinimal,
+        })
     }
 }
 
@@ -208,6 +316,8 @@ struct Config {
     go_profile_filename: Option<String>,
     show_media: bool,
     media_mode: MediaMode,
+    // v0.8.0: how the media looks.
+    media_style: ConfigMediaStyle,
     idle_timeout: bool,
     oled_shift: ConfigShiftMode,
     status_notify: StatusNotifyMode,
@@ -234,6 +344,9 @@ struct Config {
     widget: Option<widgets::WidgetKind>,
     screen_mirror: widgets::ScreenMirrorSettings,
     webcam_mirror: widgets::WebcamSettings,
+    // v0.8.0: System Monitor and Calculator widgets.
+    monitor: widgets::MonitorSettings,
+    calculator: widgets::CalculatorSettings,
     // v0.7.0: when GxOled last ran (Unix seconds, refreshed hourly). After a long break the GIF plays again.
     last_seen: Option<i64>,
 }
@@ -252,6 +365,7 @@ impl Default for Config {
             go_profile_filename: None,
             show_media: true,
             media_mode: MediaMode::default(),
+            media_style: ConfigMediaStyle::default(),
             idle_timeout: true,
             oled_shift: ConfigShiftMode::default(),
             status_notify: StatusNotifyMode::default(),
@@ -269,6 +383,8 @@ impl Default for Config {
             widget: None,
             screen_mirror: widgets::ScreenMirrorSettings::default(),
             webcam_mirror: widgets::WebcamSettings::default(),
+            monitor: widgets::MonitorSettings::default(),
+            calculator: widgets::CalculatorSettings::default(),
             last_seen: None,
         }
     }
@@ -471,12 +587,17 @@ fn welcome_gif(config: &mut Config, first_launch: bool, now: i64) {
     save_config(config);
 }
 
+/// How the sample GIF is shown: "Cover" (it fills the screen), everything else default.
+fn sample_settings() -> gxoled_studio::Settings {
+    gxoled_studio::Settings { fit: gxoled_studio::Fit::Cover, ..gxoled_studio::Settings::default() }
+}
+
 fn welcome_gif_with(config: &mut Config, first_launch: bool, now: i64, install: impl FnOnce() -> Option<PathBuf>) {
     let long_break = config.last_seen.is_some_and(|seen| now - seen >= LONG_BREAK_SECS);
     if config.animation_path.is_none() {
         if let Some(path) = install() {
             config.animation_path = Some(path);
-            config.animation_settings = gxoled_studio::Settings { fit: gxoled_studio::Fit::Cover, ..gxoled_studio::Settings::default() };
+            config.animation_settings = sample_settings();
         }
     }
     if (first_launch || long_break) && config.go_animation.is_none() && config.widget.is_none() && config.animation_path.is_some() {
@@ -780,6 +901,12 @@ impl StudioUi {
         self.changed();
     }
 
+    /// The sample was put back by "Remove": it waits at its first frame instead of playing.
+    fn sample_back(&mut self) {
+        self.clock.restart_paused();
+        self.changed();
+    }
+
     /// The play / pause button.
     fn toggle_preview(&mut self) {
         self.clock.toggle(Instant::now());
@@ -950,6 +1077,16 @@ fn clock_layout(
             (base_x, base_y, size, size, screen_w, screen_h)
         }
         ConfigClockStyle::CasioF91W => (0, 0, 128, 64, screen_w, screen_h),
+        ConfigClockStyle::CleanDigital
+        | ConfigClockStyle::BigBold
+        | ConfigClockStyle::SplitTech
+        | ConfigClockStyle::RightCalendar
+        | ConfigClockStyle::ModernAnalog
+        | ConfigClockStyle::ModernSquare
+        | ConfigClockStyle::MinimalPill => {
+            let h = style.design().map(gxoled_draw::designs::height).unwrap_or(screen_h);
+            (0, (screen_h as isize - h as isize) / 2, screen_w, h, screen_w, screen_h)
+        }
         ConfigClockStyle::DigitalOriginal | ConfigClockStyle::DigitalBold => {
             let size = if style == ConfigClockStyle::DigitalBold {
                 dev.text_size() * if media_visible {0.94} else {1.48}
@@ -1018,7 +1155,8 @@ fn minute_random_index(minute_key: i64, length: usize) -> usize {
 /// full-screen Casio clock has no room for it, and a GIF or a Go animation owns the whole screen. Every place that
 /// shows or removes the icon asks this, so the tray menu, the settings window and the per-second pass agree.
 fn effective_status_notify(mode: StatusNotifyMode, style: ConfigClockStyle, animation_active: bool) -> StatusNotifyMode {
-    if style == ConfigClockStyle::CasioF91W || animation_active { StatusNotifyMode::Off } else { mode }
+    // The v0.8.0 designs use the full width (calendar cards, dials, rules): no room for the icon either.
+    if style == ConfigClockStyle::CasioF91W || style.design().is_some() || animation_active { StatusNotifyMode::Off } else { mode }
 }
 
 fn clock_obstacles(
@@ -1305,6 +1443,12 @@ enum MenuEvent {
     /// Widgets page: a chip or toggle of the widget settings (`gxoled_ui::ids::is_widget_setting`).
     #[cfg(target_os = "windows")]
     WidgetSetting(u32),
+    /// Media page (v0.8.0): how the media looks.
+    #[cfg(target_os = "windows")]
+    SetMediaStyle(ConfigMediaStyle),
+    /// Calculator keypad or a key typed into the settings window (`gxoled_ui::ids::CALC_KEYS`, plus `)`).
+    #[cfg(target_os = "windows")]
+    CalcKey(char),
     Quit,
 }
 
@@ -1382,6 +1526,23 @@ fn start_gif_file_picker(tx: &mpsc::Sender<MenuEvent>) {
             .set_title("GxOled")
             .set_description(&format!("Could not start the GIF file dialog: {err}"))
             .show();
+    }
+}
+
+/// What the render thread needs of the playing media for a media style or Minimal Pill's bar.
+fn media_snapshot(m: &Media, since: Instant) -> gxoled_draw::media::MediaSnapshot {
+    use gxoled_draw::media::{MediaKind, MediaSnapshot};
+    MediaSnapshot {
+        title: m.title.clone(),
+        artist: m.artist.clone(),
+        kind: if m.video { MediaKind::Video } else { MediaKind::Music },
+        position_ms: m.timeline.map(|t| t.position_ms),
+        duration_ms: m.timeline.map(|t| t.duration_ms),
+        rate: m.timeline.map_or(1.0, |t| t.rate),
+        // `get_media` reports playing media only.
+        playing: true,
+        sampled: m.timeline.map_or_else(Instant::now, |t| t.sampled),
+        since,
     }
 }
 
@@ -1526,13 +1687,14 @@ fn main() {
     let tm_digital_menu = unsafe { sdl::SDL_CreateTraySubmenu(tm_digital_root) };
     let tm_analog_root = unsafe { sdl::SDL_InsertTrayEntryAt(tm_clock_style_menu, -1, c"Analog".as_ptr(), sdl::SDL_TRAYENTRY_SUBMENU) };
     let tm_analog_menu = unsafe { sdl::SDL_CreateTraySubmenu(tm_analog_root) };
-    let tm_clock_style_entries = vec![
-        (menu_check(tm_digital_menu, c"Digital Standard", config.clock_style == ConfigClockStyle::DigitalOriginal), ConfigClockStyle::DigitalOriginal),
-        (menu_check(tm_digital_menu, c"Digital Big", config.clock_style == ConfigClockStyle::DigitalBold), ConfigClockStyle::DigitalBold),
-        (menu_check(tm_analog_menu, c"Round", config.clock_style == ConfigClockStyle::AnalogRound), ConfigClockStyle::AnalogRound),
-        (menu_check(tm_analog_menu, c"Square", config.clock_style == ConfigClockStyle::AnalogSquare), ConfigClockStyle::AnalogSquare),
-        (menu_check(tm_digital_menu, c"Casio Digital Dial", config.clock_style == ConfigClockStyle::CasioF91W), ConfigClockStyle::CasioF91W),
-    ];
+    let tm_clock_style_entries: Vec<_> = ConfigClockStyle::ALL
+        .iter()
+        .map(|style| {
+            let analog = matches!(style, ConfigClockStyle::AnalogRound | ConfigClockStyle::AnalogSquare | ConfigClockStyle::ModernAnalog | ConfigClockStyle::ModernSquare);
+            let group = if analog { tm_analog_menu } else { tm_digital_menu };
+            (menu_check(group, style.tray_title(), config.clock_style == *style), *style)
+        })
+        .collect();
     for (entry, style) in &tm_clock_style_entries {
         bind_menu_event(*entry, &menu_tx, MenuEvent::SetClockStyle(*style));
     }
@@ -1708,6 +1870,8 @@ fn main() {
             (c"Off / Clock", None),
             (c"Screen Mirror", Some(widgets::WidgetKind::ScreenMirror)),
             (c"Webcam Mirror", Some(widgets::WidgetKind::WebcamMirror)),
+            (c"System Monitor", Some(widgets::WidgetKind::SystemMonitor)),
+            (c"Calculator", Some(widgets::WidgetKind::Calculator)),
         ],
         config.widget,
         &menu_tx,
@@ -1768,13 +1932,8 @@ fn main() {
         set(tm_digital_root,"Digital","Dijital");
         set(tm_analog_root,"Analog","Analog");
         for (e,style) in &tm_clock_style_entries {
-            match style {
-                ConfigClockStyle::DigitalOriginal=>set(*e,"Digital Standard","Dijital Standart"),
-                ConfigClockStyle::DigitalBold=>set(*e,"Digital Big","Dijital Büyük"),
-                ConfigClockStyle::AnalogRound=>set(*e,"Round","Yuvarlak"),
-                ConfigClockStyle::AnalogSquare=>set(*e,"Square","Kare"),
-                ConfigClockStyle::CasioF91W=>set(*e,"Casio Digital Dial","Casio Dijital Kadran"),
-            }
+            let (en, tr) = style.names();
+            set(*e, en, tr);
         }
         set(tm_time_radio.title,"Time","Saat formatı");
         for (e,value) in &tm_time_radio.entries {match value {
@@ -1789,6 +1948,8 @@ fn main() {
             None=>set(*e,"Off / Clock","Kapalı / Saat"),
             Some(widgets::WidgetKind::ScreenMirror)=>set(*e,"Screen Mirror","Ekran yansıtma"),
             Some(widgets::WidgetKind::WebcamMirror)=>set(*e,"Webcam Mirror","Webcam yansıtma"),
+            Some(widgets::WidgetKind::SystemMonitor)=>set(*e,"System Monitor","Sistem monitörü"),
+            Some(widgets::WidgetKind::Calculator)=>set(*e,"Calculator","Hesap makinesi"),
         }}
         set(tm_status_notify.title,"Connection status icon","Bağlantı durumu simgesi");
         for (e,value) in &tm_status_notify.entries {match value {
@@ -1894,6 +2055,15 @@ fn main() {
     let mut last_media: Option<Media> = None;
     let mut time_layers: Vec<LayerId> = vec![];
     let mut media_layers: Vec<LayerId> = vec![];
+    // The media layers are one styled `DrawLayer::Media` (v0.8.0 media styles), not the classic text lines.
+    let mut media_layers_styled = false;
+    // When the playing track appeared (title scrolling starts over for a new one).
+    let mut media_track_since: Option<(String, String, Instant)> = None;
+    // The calculator's Ctrl+Insert hot key and the setting it was last started for.
+    #[cfg(target_os = "windows")]
+    let mut _calc_hotkey: Option<calc_input::Hotkey> = None;
+    #[cfg(target_os = "windows")]
+    let mut calc_hotkey_setting = false;
     let mut notif_layer: Option<LayerId> = None;
     let mut notif_expiry = Local::now();
     let mut is_connected = false;
@@ -1944,6 +2114,9 @@ fn main() {
     #[cfg(target_os = "windows")]
     let mut studio_apply_due: Option<Instant> = None;
     let mut pending_project_settings: Option<gxoled_studio::Settings> = None;
+    // GIF Studio's "Remove" put the sample back: its preview starts paused.
+    #[cfg(target_os = "windows")]
+    let mut pending_sample_paused = false;
     let mut last_clock_shift_minute: Option<i64> = None;
     let mut clock_offset: (isize, isize) = (0, 0);
     let mut last_clock_rect: Option<ClockRect> = None;
@@ -2061,8 +2234,19 @@ fn main() {
                 }
                 #[cfg(target_os = "windows")]
                 MenuEvent::WidgetSetting(id) => {
-                    if widgets::ui::apply(&mut config.screen_mirror, &mut config.webcam_mirror, id) {
+                    if widgets::ui::apply(&mut config.screen_mirror, &mut config.webcam_mirror, &mut config.monitor, &mut config.calculator, id) {
                         save_config(&config);
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::SetMediaStyle(style) => {
+                    config.media_style = style;
+                    save_config(&config);
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::CalcKey(c) => {
+                    if let Some(key) = native::calc_key_of(c) {
+                        native::calc_press(key);
                     }
                 }
                 #[cfg(target_os = "windows")]
@@ -2335,6 +2519,16 @@ fn main() {
                             say(&config, "Export as GIF", "GIF olarak dışa aktar").to_owned(),
                         ),
                         ui_ids::STUDIO_PREVIEW_TOGGLE => studio_ui.toggle_preview(),
+                        ui_ids::STUDIO_EJECT => match install_sample_gif() {
+                            // The loaded GIF goes (and stops if it plays on the OLED); the sample comes back with
+                            // "Cover", paused, exactly as GxOled first showed it.
+                            Some(sample) => {
+                                pending_project_settings = Some(sample_settings());
+                                pending_sample_paused = true;
+                                let _ = menu_tx.send(MenuEvent::GifSelected(sample));
+                            }
+                            None => studio_ui.say(say(&config, "The sample GIF could not be written.", "Örnek GIF yazılamadı.").to_owned(), false),
+                        },
                         _ => {
                             if let Some(studio) = studio_slot.get(&config, dev.dimensions()) {
                                 if id == ui_ids::STUDIO_RESET {
@@ -2562,7 +2756,11 @@ fn main() {
                             }
                             #[cfg(target_os = "windows")]
                             {
-                                studio_ui.new_gif();
+                                if std::mem::take(&mut pending_sample_paused) {
+                                    studio_ui.sample_back();
+                                } else {
+                                    studio_ui.new_gif();
+                                }
                                 studio_apply_due = None;
                                 preview_gif = None;
                             }
@@ -2571,6 +2769,10 @@ fn main() {
                             force_redraw = true;
                         }
                         Err(error) => {
+                            #[cfg(target_os = "windows")]
+                            {
+                                pending_sample_paused = false;
+                            }
                             MessageDialog::new()
                                 .set_level(MessageLevel::Error)
                                 .set_title("GxOled")
@@ -2667,9 +2869,12 @@ fn main() {
                     };
                     // Whatever produced frames stops; the source loop starts the widget (or shows the clock). "Off"
                     // while no widget runs leaves a running animation alone.
-                    let widget_running = go_runner
-                        .as_ref()
-                        .is_some_and(|(s, _)| matches!(s, sources::Source::ScreenMirror(_) | sources::Source::Webcam(_)));
+                    let widget_running = go_runner.as_ref().is_some_and(|(s, _)| {
+                        matches!(
+                            s,
+                            sources::Source::ScreenMirror(_) | sources::Source::Webcam(_) | sources::Source::Monitor(_) | sources::Source::Calculator(_)
+                        )
+                    });
                     if wanted.is_some() || widget_running {
                         go_runner = None;
                         go_failures = 0;
@@ -2706,8 +2911,25 @@ fn main() {
                 #[cfg(target_os = "windows")]
                 MenuEvent::WidgetSetting(id) => {
                     // A running widget is restarted with the new settings by the source loop.
-                    if widgets::ui::apply(&mut config.screen_mirror, &mut config.webcam_mirror, id) {
+                    if widgets::ui::apply(&mut config.screen_mirror, &mut config.webcam_mirror, &mut config.monitor, &mut config.calculator, id) {
                         config_updated = true;
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::SetMediaStyle(style) => {
+                    config.media_style = style;
+                    // The media layers are rebuilt in the new style on the next pass.
+                    dev.remove_layers(&media_layers);
+                    media_layers.clear();
+                    last_media = None;
+                    last_time = Local::now() - TimeDelta::seconds(1);
+                    config_updated = true;
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::CalcKey(c) => {
+                    // The calculator widget draws the new state on its next frame (60 ms).
+                    if let Some(key) = native::calc_key_of(c) {
+                        native::calc_press(key);
                     }
                 }
                 #[cfg(target_os = "windows")]
@@ -2766,6 +2988,12 @@ fn main() {
         force_redraw |= config_updated;
         #[cfg(target_os = "windows")]
         settings_ui::sync(&config);
+        // Calculator: Ctrl+Insert from any app, registered only while the setting is on (tried once per change).
+        #[cfg(target_os = "windows")]
+        if config.calculator.hotkey != calc_hotkey_setting {
+            calc_hotkey_setting = config.calculator.hotkey;
+            _calc_hotkey = if calc_hotkey_setting { calc_input::Hotkey::start(menu_tx.clone()) } else { None };
+        }
 
         #[cfg(target_os = "windows")]
         {
@@ -2841,7 +3069,10 @@ fn main() {
                             "Ses görselleştirici sürekli duruyor; GxOled yeniden başlatılana kadar bunun yerine başlık ve sanatçıyı gösterecek.",
                         ),
                     ),
-                    Some(sources::Source::ScreenMirror(_)) | Some(sources::Source::Webcam(_)) => (
+                    Some(sources::Source::ScreenMirror(_))
+                    | Some(sources::Source::Webcam(_))
+                    | Some(sources::Source::Monitor(_))
+                    | Some(sources::Source::Calculator(_)) => (
                         "GxOled Widgets",
                         say(&config, "The widget could not run, so GxOled went back to the clock.", "Eklenti çalışamadı, bu yüzden GxOled saate döndü."),
                     ),
@@ -2861,7 +3092,10 @@ fn main() {
                     .show();
                 match failed {
                     Some(sources::Source::Visualizer) => visualizer_failed = true,
-                    Some(sources::Source::ScreenMirror(_)) | Some(sources::Source::Webcam(_)) => {
+                    Some(sources::Source::ScreenMirror(_))
+                    | Some(sources::Source::Webcam(_))
+                    | Some(sources::Source::Monitor(_))
+                    | Some(sources::Source::Calculator(_)) => {
                         config.widget = None;
                         tm_widget_radio.update_checked(None);
                     }
@@ -3039,12 +3273,30 @@ fn main() {
             } else {
                 // Fetch media once a second (before pausing screen): for the title / artist text and for the
                 // audio visualizer, which shows while media plays.
-                let visualizer_enabled = cfg!(target_os = "windows") && config.audio_visualizer && os.supports_media();
+                // Minimal Pill shows the media itself (its bar follows the progress): no visualizer, and the media
+                // never replaces that clock.
+                let pill = config.clock_style == ConfigClockStyle::MinimalPill && config.time_mode != ConfigTimeMode::Off;
+                let visualizer_enabled = cfg!(target_os = "windows") && config.audio_visualizer && os.supports_media() && !pill;
                 let playing = if (config.show_media || visualizer_enabled) && !config.animation_playing && config.go_animation.is_none() {
                     os.get_media().map(Media::sanitize)
                 } else {
                     None
                 };
+                let track_since = match &playing {
+                    Some(m) => match &media_track_since {
+                        Some((title, artist, since)) if *title == m.title && *artist == m.artist => *since,
+                        _ => {
+                            let now = Instant::now();
+                            media_track_since = Some((m.title.clone(), m.artist.clone(), now));
+                            now
+                        }
+                    },
+                    None => {
+                        media_track_since = None;
+                        Instant::now()
+                    }
+                };
+                let pill_media = if pill && config.show_media { playing.as_ref().map(|m| Arc::new(media_snapshot(m, track_since))) } else { None };
                 #[cfg(target_os = "windows")]
                 let visualizer_shows = {
                     let track = playing.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
@@ -3060,7 +3312,7 @@ fn main() {
                 };
                 #[cfg(not(target_os = "windows"))]
                 let visualizer_shows = false;
-                let media = if config.show_media && !visualizer_shows { playing } else { None };
+                let media = if config.show_media && !visualizer_shows && !pill { playing } else { None };
                 if visualizer_shows {
                     // The visualizer owns the screen: no clock, no title, no status icon underneath.
                     dev.remove_layers(&time_layers);
@@ -3097,7 +3349,7 @@ fn main() {
                         },
                     };
                     // Full-canvas Casio cannot safely use random clock movements.
-                    let burn_in_mode = if config.clock_style == ConfigClockStyle::CasioF91W {
+                    let burn_in_mode = if config.clock_style.is_full_screen() {
                         ClockBurnInMode::Off
                     } else { config.clock_burn_in_mode() };
                     if media != last_media {
@@ -3136,6 +3388,7 @@ fn main() {
                         y_offset: clock_offset.1,
                         media_visible,
                         turkish: config.language == ConfigLanguage::Turkish,
+                        media: pill_media,
                     };
                     if let Some(existing_id) = time_layers.first().copied() {
                         match dev.replace_layer(existing_id, clock_layer) {
@@ -3173,10 +3426,27 @@ fn main() {
                 // media is turned off in Settings). Never retain such stale pixels.
                 let media_layers_expected = media.is_some()
                     && (config.time_mode == ConfigTimeMode::Off || clock_hidden_for_media);
-                if media_layers_need_refresh(
+                let styled = config.media_style.to_draw().filter(|_| media_layers_expected);
+                if let (Some(style), Some(m)) = (styled, &media) {
+                    // A media style: one layer, refreshed every second with the new position.
+                    let layer = DrawLayer::Media { style, media: Arc::new(media_snapshot(m, track_since)) };
+                    let leftover = if media_layers_styled && media_layers.len() == 1 {
+                        dev.replace_layer(media_layers[0], layer).err()
+                    } else {
+                        Some(layer)
+                    };
+                    if let Some(layer) = leftover {
+                        dev.remove_layers(&media_layers);
+                        media_layers = vec![dev.add_layer(layer)];
+                        media_layers_styled = true;
+                    }
+                    last_media = media;
+                } else if media_layers_styled || media_layers_need_refresh(
                     &media, &last_media, !media_layers.is_empty(), media_layers_expected,
                 ) {
                     dev.remove_layers(&media_layers);
+                    media_layers.clear();
+                    media_layers_styled = false;
                     if let Some(m) = &media {
                         let media_text = format!("{}\n{}", m.title, m.artist);
                         if media_visible {
@@ -3311,13 +3581,13 @@ mod media_layer_state_tests {
 
     #[test]
     fn stopped_video_clears_previous_media() {
-        let previous = Some(Media { title: "Video".into(), artist: "Channel".into() });
+        let previous = Some(Media::new("Video".into(), "Channel".into()));
         assert!(media_layers_need_refresh(&None, &previous, true, false));
     }
 
     #[test]
     fn active_media_is_rebuilt_when_layers_are_missing() {
-        let media = Some(Media { title: "Playing".into(), artist: "Artist".into() });
+        let media = Some(Media::new("Playing".into(), "Artist".into()));
         assert!(media_layers_need_refresh(&media, &media, false, true));
         assert!(!media_layers_need_refresh(&media, &media, true, true));
     }

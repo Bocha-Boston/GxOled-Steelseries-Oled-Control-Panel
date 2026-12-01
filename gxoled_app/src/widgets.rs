@@ -1,5 +1,6 @@
-//! Settings of the "Widgets" page (v0.7.0): Screen Mirror and Webcam Mirror. A widget owns the OLED while it
-//! runs, exactly like a Go animation or a playing GIF; starting one stops the others.
+//! Settings of the "Widgets" page: Screen Mirror and Webcam Mirror (v0.7.0), System Monitor and Calculator
+//! (v0.8.0). A widget owns the OLED while it runs, exactly like a Go animation or a playing GIF; starting one stops
+//! the others.
 //!
 //! Screen Mirror is SteelClock's `screen_mirror` widget, run by the embedded Go helper with a profile that is
 //! built here and handed over on the helper's standard input. Webcam Mirror is GxOled's own (Media Foundation,
@@ -14,6 +15,67 @@ use serde::{Deserialize, Serialize};
 pub enum WidgetKind {
     ScreenMirror,
     WebcamMirror,
+    SystemMonitor,
+    Calculator,
+}
+
+/// Which System Monitor screen (`gxoled_draw::monitor`).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum MonitorStyle {
+    #[default]
+    ThreeColumn,
+    MeterBars,
+    CompactSplit,
+    History,
+}
+
+impl MonitorStyle {
+    pub const ALL: [MonitorStyle; 4] = [MonitorStyle::ThreeColumn, MonitorStyle::MeterBars, MonitorStyle::CompactSplit, MonitorStyle::History];
+    pub fn to_draw(self) -> gxoled_draw::monitor::MonitorStyle {
+        use gxoled_draw::monitor::MonitorStyle as M;
+        match self {
+            MonitorStyle::ThreeColumn => M::ThreeColumn,
+            MonitorStyle::MeterBars => M::MeterBars,
+            MonitorStyle::CompactSplit => M::CompactSplit,
+            MonitorStyle::History => M::History,
+        }
+    }
+}
+
+/// System Monitor: the screen and the sensor apps GxOled may read (`hwmon.rs`).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub struct MonitorSettings {
+    pub style: MonitorStyle,
+    /// The third value of the RAM column is the frame rate (else the installed memory).
+    pub show_fps: bool,
+    pub hwinfo: bool,
+    pub aida64: bool,
+    /// LibreHardwareMonitor / OpenHardwareMonitor web server on 127.0.0.1:8085.
+    pub lhm: bool,
+    pub rtss: bool,
+}
+
+impl Default for MonitorSettings {
+    fn default() -> Self {
+        Self { style: MonitorStyle::ThreeColumn, show_fps: true, hwinfo: true, aida64: true, lhm: true, rtss: true }
+    }
+}
+
+/// Calculator: how the keyboard reaches it.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub struct CalculatorSettings {
+    /// While the calculator runs, the numeric keypad types into it in every app (and nowhere else).
+    pub capture_numpad: bool,
+    /// Ctrl+Insert starts and stops the calculator from any app.
+    pub hotkey: bool,
+}
+
+impl Default for CalculatorSettings {
+    fn default() -> Self {
+        Self { capture_numpad: true, hotkey: false }
+    }
 }
 
 /// How the captured picture is fitted to 128 × 64.
@@ -219,7 +281,7 @@ pub mod ui {
     use gxoled_ui::ids;
 
     /// Chips that are on for these settings.
-    pub fn checked_ids(screen: &ScreenMirrorSettings, webcam: &WebcamSettings) -> Vec<u32> {
+    pub fn checked_ids(screen: &ScreenMirrorSettings, webcam: &WebcamSettings, monitor: &MonitorSettings, calc: &CalculatorSettings) -> Vec<u32> {
         let screen = screen.clamped();
         let webcam = webcam.clamped();
         let mut on = vec![
@@ -237,11 +299,25 @@ pub mod ui {
         if webcam.auto_levels {
             on.push(ids::WEBCAM_AUTO_LEVELS);
         }
+        on.push(ids::MONITOR_STYLE_BASE + MonitorStyle::ALL.iter().position(|s| *s == monitor.style).unwrap_or(0) as u32);
+        for (flag, id) in [
+            (monitor.show_fps, ids::MONITOR_FPS),
+            (monitor.hwinfo, ids::MONITOR_SRC_HWINFO),
+            (monitor.aida64, ids::MONITOR_SRC_AIDA64),
+            (monitor.lhm, ids::MONITOR_SRC_LHM),
+            (monitor.rtss, ids::MONITOR_SRC_RTSS),
+            (calc.capture_numpad, ids::CALC_CAPTURE),
+            (calc.hotkey, ids::CALC_HOTKEY),
+        ] {
+            if flag {
+                on.push(id);
+            }
+        }
         on
     }
 
     /// Apply a click on a chip / toggle of the Widgets page. `false` for an id that is not one of them.
-    pub fn apply(screen: &mut ScreenMirrorSettings, webcam: &mut WebcamSettings, id: u32) -> bool {
+    pub fn apply(screen: &mut ScreenMirrorSettings, webcam: &mut WebcamSettings, monitor: &mut MonitorSettings, calc: &mut CalculatorSettings, id: u32) -> bool {
         let pick = |base: u32, len: usize| (base..base + len as u32).contains(&id).then(|| (id - base) as usize);
         if let Some(i) = pick(ids::SCREEN_SCALE_BASE, MirrorScale::ALL.len()) {
             screen.scale = MirrorScale::ALL[i];
@@ -261,6 +337,22 @@ pub mod ui {
             webcam.auto_levels = !webcam.auto_levels;
         } else if let Some(i) = pick(ids::WEBCAM_CAMERA_BASE, WEBCAM_CAMERAS as usize) {
             webcam.camera = i as u8;
+        } else if let Some(i) = pick(ids::MONITOR_STYLE_BASE, MonitorStyle::ALL.len()) {
+            monitor.style = MonitorStyle::ALL[i];
+        } else if id == ids::MONITOR_FPS {
+            monitor.show_fps = !monitor.show_fps;
+        } else if id == ids::MONITOR_SRC_HWINFO {
+            monitor.hwinfo = !monitor.hwinfo;
+        } else if id == ids::MONITOR_SRC_AIDA64 {
+            monitor.aida64 = !monitor.aida64;
+        } else if id == ids::MONITOR_SRC_LHM {
+            monitor.lhm = !monitor.lhm;
+        } else if id == ids::MONITOR_SRC_RTSS {
+            monitor.rtss = !monitor.rtss;
+        } else if id == ids::CALC_CAPTURE {
+            calc.capture_numpad = !calc.capture_numpad;
+        } else if id == ids::CALC_HOTKEY {
+            calc.hotkey = !calc.hotkey;
         } else {
             return false;
         }
@@ -273,24 +365,38 @@ pub mod ui {
 
         #[test]
         fn every_setting_id_round_trips_through_the_chips() {
-            for id in (ids::SCREEN_SCALE_BASE..ids::WEBCAM_CAMERA_BASE + 3).filter(|id| ids::is_widget_setting(*id)) {
-                let (mut s, mut w) = (ScreenMirrorSettings::default(), WebcamSettings::default());
-                if !apply(&mut s, &mut w, id) {
+            let toggles_on_by_default = [
+                ids::WEBCAM_MIRROR,
+                ids::WEBCAM_AUTO_LEVELS,
+                ids::MONITOR_FPS,
+                ids::MONITOR_SRC_HWINFO,
+                ids::MONITOR_SRC_AIDA64,
+                ids::MONITOR_SRC_LHM,
+                ids::MONITOR_SRC_RTSS,
+                ids::CALC_CAPTURE,
+            ];
+            for id in (ids::SCREEN_SCALE_BASE..=ids::CALC_HOTKEY).filter(|id| ids::is_widget_setting(*id)) {
+                let (mut s, mut w, mut m, mut c) =
+                    (ScreenMirrorSettings::default(), WebcamSettings::default(), MonitorSettings::default(), CalculatorSettings::default());
+                if !apply(&mut s, &mut w, &mut m, &mut c, id) {
                     continue; // a gap in the numbering
                 }
-                let on = checked_ids(&s, &w);
-                if id == ids::WEBCAM_MIRROR || id == ids::WEBCAM_AUTO_LEVELS {
+                let on = checked_ids(&s, &w, &m, &c);
+                if toggles_on_by_default.contains(&id) {
                     assert!(!on.contains(&id), "toggle {id} switched off");
                 } else {
                     assert!(on.contains(&id), "chip {id} is shown as selected after clicking it");
                 }
             }
-            assert!(!apply(&mut ScreenMirrorSettings::default(), &mut WebcamSettings::default(), ids::STUDIO_LOOP));
+            let (mut s, mut w, mut m, mut c) =
+                (ScreenMirrorSettings::default(), WebcamSettings::default(), MonitorSettings::default(), CalculatorSettings::default());
+            assert!(!apply(&mut s, &mut w, &mut m, &mut c, ids::STUDIO_LOOP));
+            assert!(!apply(&mut s, &mut w, &mut m, &mut c, ids::CALC_KEY_BASE), "calculator keys are not settings");
         }
 
         #[test]
         fn the_defaults_select_one_chip_per_group() {
-            let on = checked_ids(&ScreenMirrorSettings::default(), &WebcamSettings::default());
+            let on = checked_ids(&ScreenMirrorSettings::default(), &WebcamSettings::default(), &MonitorSettings::default(), &CalculatorSettings::default());
             assert!(on.contains(&ids::SCREEN_SCALE_BASE) && on.contains(&(ids::SCREEN_FPS_BASE + 1)));
             assert!(on.contains(&ids::SCREEN_DISPLAY_PRIMARY) && on.contains(&(ids::WEBCAM_SCALE_BASE + 1)));
             assert!(on.contains(&ids::WEBCAM_MIRROR) && on.contains(&ids::WEBCAM_AUTO_LEVELS) && on.contains(&ids::WEBCAM_CAMERA_BASE));

@@ -1,0 +1,116 @@
+//! Frame sources drawn by GxOled itself on a thread of their own (v0.8.0): the System Monitor and the
+//! Calculator. They hand over whole 128 × 64 frames exactly like the Go helper and the webcam
+//! (`sources::Feed`), so the main loop treats every widget the same way.
+#![cfg(target_os = "windows")]
+
+use crate::widgets::{CalculatorSettings, MonitorSettings};
+use gxoled_draw::calc::{Calculator, Key};
+use gxoled_lib::Bitmap;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver},
+};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// The calculator's state lives as long as GxOled runs: stopping and starting the widget keeps the last result.
+pub static CALCULATOR: Mutex<Option<Calculator>> = Mutex::new(None);
+
+/// Press a key of the calculator (keypad, typing, numeric keypad).
+pub fn calc_press(key: Key) {
+    let mut guard = CALCULATOR.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_insert_with(Calculator::new).press(key);
+}
+
+/// The calculator key of a keypad / typed character (`gxoled_ui::ids::CALC_KEYS`, plus `)`).
+pub fn calc_key_of(c: char) -> Option<Key> {
+    Some(match c {
+        'C' => Key::Clear,
+        'E' => Key::ClearEntry,
+        '<' => Key::Backspace,
+        'p' => Key::Paren,
+        _ => return Key::from_char(c),
+    })
+}
+
+pub struct Runner {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    pub frames: Receiver<Arc<Bitmap>>,
+    _capture: Option<crate::calc_input::Capture>,
+}
+
+impl Runner {
+    /// Call `produce` every `every` and send its frame; the first frame comes at once.
+    fn spawn(
+        name: &str,
+        every: Duration,
+        mut produce: impl FnMut() -> Bitmap + Send + 'static,
+    ) -> anyhow::Result<Runner> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, frames) = mpsc::sync_channel(2);
+        let flag = stop.clone();
+        let thread = thread::Builder::new().name(name.to_owned()).spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                if tx.try_send(Arc::new(produce())).is_err() && flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                // Sleep in short steps so a stop is quick.
+                let mut slept = Duration::ZERO;
+                while slept < every && !flag.load(Ordering::Relaxed) {
+                    let step = (every - slept).min(Duration::from_millis(50));
+                    thread::sleep(step);
+                    slept += step;
+                }
+            }
+        })?;
+        Ok(Runner {
+            stop,
+            thread: Some(thread),
+            frames,
+            _capture: None,
+        })
+    }
+
+    pub fn monitor(settings: MonitorSettings) -> anyhow::Result<Runner> {
+        let style = settings.style.to_draw();
+        let mut monitor = crate::hwmon::Monitor::new(settings);
+        Self::spawn("gxoled-monitor", Duration::from_secs(1), move || {
+            gxoled_draw::monitor::render(style, &monitor.sample())
+        })
+    }
+
+    pub fn calculator(settings: CalculatorSettings, turkish: bool) -> anyhow::Result<Runner> {
+        let mut runner = Self::spawn("gxoled-calculator", Duration::from_millis(60), move || {
+            let guard = CALCULATOR.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_ref()
+                .map_or_else(|| Calculator::new().render(turkish), |c| c.render(turkish))
+        })?;
+        if settings.capture_numpad {
+            // The numeric keypad belongs to the calculator only while it runs (released on Drop).
+            runner._capture = crate::calc_input::Capture::start();
+        }
+        Ok(runner)
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    pub fn diagnostic(&self) -> Option<String> {
+        None
+    }
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        // Drain so a producer blocked on a full channel can see the flag.
+        while self.frames.try_recv().is_ok() {}
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}

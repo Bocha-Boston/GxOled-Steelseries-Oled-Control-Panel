@@ -10,6 +10,29 @@ pub const STYLE_DIGITAL_BOLD: u32 = 311;
 pub const STYLE_ANALOG_ROUND: u32 = 312;
 pub const STYLE_ANALOG_SQUARE: u32 = 313;
 pub const STYLE_CASIO: u32 = 314;
+// v0.8.0: designs recreated from OLED_Customizer.
+pub const STYLE_CLEAN: u32 = 340;
+pub const STYLE_BIG_BOLD: u32 = 341;
+pub const STYLE_SPLIT: u32 = 342;
+pub const STYLE_RIGHT_CAL: u32 = 343;
+pub const STYLE_MODERN_ANALOG: u32 = 344;
+pub const STYLE_MODERN_SQUARE: u32 = 345;
+pub const STYLE_PILL: u32 = 346;
+/// Every clock style, in gallery order.
+pub const CLOCK_STYLES: [u32; 12] = [
+    STYLE_DIGITAL,
+    STYLE_DIGITAL_BOLD,
+    STYLE_ANALOG_ROUND,
+    STYLE_ANALOG_SQUARE,
+    STYLE_CASIO,
+    STYLE_CLEAN,
+    STYLE_BIG_BOLD,
+    STYLE_SPLIT,
+    STYLE_RIGHT_CAL,
+    STYLE_MODERN_ANALOG,
+    STYLE_MODERN_SQUARE,
+    STYLE_PILL,
+];
 
 pub const TIME_OFF: u32 = 320;
 pub const TIME_24: u32 = 321;
@@ -64,6 +87,8 @@ pub const STUDIO_EXPORT: u32 = 6102;
 pub const STUDIO_RESET: u32 = 6103;
 /// Play / pause of the editor's previews.
 pub const STUDIO_PREVIEW_TOGGLE: u32 = 6104;
+/// Removes the loaded GIF and puts the sample GIF back (with Cover).
+pub const STUDIO_EJECT: u32 = 6105;
 pub const STUDIO_FIT_CONTAIN: u32 = 6110;
 pub const STUDIO_FIT_COVER: u32 = 6111;
 pub const STUDIO_FIT_STRETCH: u32 = 6112;
@@ -87,6 +112,9 @@ pub const STUDIO_SLIDER_COUNT: usize = 11;
 // Media page (v0.7.0).
 /// Audio visualizer while media plays (toggle).
 pub const VISUALIZER: u32 = 6350;
+/// v0.8.0: 6355..=6359 = classic text, Modern Card, Compact Bar, Centered Studio, Ultra Minimal.
+pub const MEDIA_STYLE_BASE: u32 = 6355;
+pub const MEDIA_STYLE_COUNT: u32 = 5;
 
 // Widgets page (v0.7.0).
 /// Start / stop buttons.
@@ -113,9 +141,38 @@ pub const WEBCAM_AUTO_LEVELS: u32 = 6341;
 /// 6345..=6347 = camera 1, 2, 3.
 pub const WEBCAM_CAMERA_BASE: u32 = 6345;
 
-/// Chips and toggles of the two widget cards (not the start / stop buttons).
+// Widgets page (v0.8.0): system monitor and calculator.
+pub const WIDGET_MONITOR: u32 = 6304;
+pub const WIDGET_CALC: u32 = 6305;
+pub const WIDGET_MONITOR_ON: u32 = 6306;
+pub const WIDGET_CALC_ON: u32 = 6307;
+/// 6360..=6363 = 3-Column, Meter Bars, Compact Split, History.
+pub const MONITOR_STYLE_BASE: u32 = 6360;
+pub const MONITOR_STYLE_COUNT: u32 = 4;
+/// The third column shows the frame rate (RTSS) instead of the installed memory.
+pub const MONITOR_FPS: u32 = 6364;
+/// Sensor apps GxOled may read (toggles): HWiNFO, AIDA64, LibreHardwareMonitor, RivaTuner Statistics Server.
+pub const MONITOR_SRC_HWINFO: u32 = 6365;
+pub const MONITOR_SRC_AIDA64: u32 = 6366;
+pub const MONITOR_SRC_LHM: u32 = 6367;
+pub const MONITOR_SRC_RTSS: u32 = 6368;
+/// While the calculator runs, the numeric keypad types into it in every app.
+pub const CALC_CAPTURE: u32 = 6369;
+/// Ctrl+Insert starts and stops the calculator from any app.
+pub const CALC_HOTKEY: u32 = 6370;
+/// Calculator keypad: `CALC_KEY_BASE + index` of [`CALC_KEYS`].
+pub const CALC_KEY_BASE: u32 = 6380;
+/// The keypad, row by row (`C` clear, `E` clear entry, `<` backspace).
+pub const CALC_KEYS: [char; 20] = ['C', 'E', '<', '/', '7', '8', '9', '*', '4', '5', '6', '-', '1', '2', '3', '+', '(', '0', '.', '='];
+
+/// Chips and toggles of the widget cards (not the start / stop buttons, not the calculator keys).
 pub fn is_widget_setting(id: u32) -> bool {
-    (SCREEN_SCALE_BASE..WEBCAM_CAMERA_BASE + 3).contains(&id)
+    (SCREEN_SCALE_BASE..WEBCAM_CAMERA_BASE + 3).contains(&id) || (MONITOR_STYLE_BASE..=CALC_HOTKEY).contains(&id)
+}
+
+/// The calculator key of a keypad button id.
+pub fn calc_key(id: u32) -> Option<char> {
+    id.checked_sub(CALC_KEY_BASE).and_then(|i| CALC_KEYS.get(i as usize).copied())
 }
 
 pub const EDITOR_SAVE: u32 = 401;

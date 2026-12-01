@@ -1,7 +1,14 @@
 // This is a wrapper around `gxoled_lib` that has high-level draw functions and additional events.
 // Heavily specialised for the GxOled CLI and desktop app, and is therefore not recommended for general use.
 
+pub mod calc;
 mod casio;
+pub mod designs;
+pub mod faces;
+mod faces_data;
+pub mod gfx;
+pub mod media;
+pub mod monitor;
 
 use anyhow::{Context, bail};
 use chrono::{Local, Timelike};
@@ -257,6 +264,8 @@ pub enum ClockStyle {
     AnalogRound,
     AnalogSquare,
     CasioF91W,
+    /// The v0.8.0 designs (`designs.rs`).
+    Design(designs::Design),
 }
 
 pub enum DrawLayer {
@@ -274,6 +283,13 @@ pub enum DrawLayer {
         y_offset: isize,
         media_visible: bool,
         turkish: bool,
+        /// The playing media, for a style that shows its progress (Minimal Pill).
+        media: Option<Arc<media::MediaSnapshot>>,
+    },
+    /// A media style (`media.rs`) on the whole screen, redrawn every frame (the position moves, titles scroll).
+    Media {
+        style: media::MediaStyle,
+        media: Arc<media::MediaSnapshot>,
     },
     Animation {
         frames: Vec<Frame>,
@@ -593,6 +609,26 @@ fn run_draw_device_thread(
                         y_offset,
                         media_visible,
                         turkish,
+                        media: Some(media),
+                    } if *style == ClockStyle::Design(designs::Design::MinimalPill) => {
+                        // The bar follows the media and the title scrolls: drawn every frame, not once a second.
+                        let texter = texter.lock();
+                        let pill = media.pill(Instant::now());
+                        let bitmap = designs::render(designs::Design::MinimalPill, Local::now(), *twelve_hour, *turkish, Some(&pill));
+                        place_clock(&mut screen, &texter, *style, *media_visible, &bitmap, (*x_offset, *y_offset), (shift_x, shift_y));
+                    }
+                    DrawLayer::Media { style, media } => {
+                        let bitmap = media::render(*style, &media.frame(Instant::now()));
+                        screen.blit(&bitmap, shift_x, shift_y, false);
+                    }
+                    DrawLayer::Clock {
+                        style,
+                        twelve_hour,
+                        x_offset,
+                        y_offset,
+                        media_visible,
+                        turkish,
+                        media: _,
                     } => {
                         let texter = texter.lock();
                         let now = Local::now();
@@ -874,6 +910,7 @@ fn place_clock(
         ClockStyle::DigitalOriginal => (height as isize - texter.line_height() as isize) / 2,
         ClockStyle::CasioF91W => 0,
         ClockStyle::DigitalBold => (height as isize - texter.line_height_at_size(texter.size() * 1.48) as isize) / 2,
+        ClockStyle::Design(_) => (height as isize - bitmap.h as isize) / 2,
     } + offset.1;
     screen.blit(bitmap, x + shift.0, y + shift.1, false);
 }
@@ -960,6 +997,7 @@ fn render_clock_bitmap(
         ClockStyle::AnalogRound => analog_clock_bitmap(style, now, if media_visible { 32 } else { 54 }),
         ClockStyle::AnalogSquare => analog_clock_bitmap(style, now, if media_visible { 32 } else { 54 }),
         ClockStyle::CasioF91W => casio::render(now, twelve_hour, turkish),
+        ClockStyle::Design(design) => designs::render(design, now, twelve_hour, turkish, None),
     }
 }
 
@@ -1251,6 +1289,18 @@ mod animation_timing_tests {
 /// Pixel-accurate 128x64 preview of the Casio-inspired clock.
 pub fn casio_clock_preview(twelve_hour: bool, turkish: bool) -> Bitmap { casio::render(Local::now(), twelve_hour, turkish) }
 
+/// The time every clock thumbnail shows (the hands of a watch advertisement).
+pub fn thumbnail_time() -> chrono::DateTime<Local> {
+    use chrono::TimeZone;
+    Local.with_ymd_and_hms(2026, 11, 24, 10, 8, 42).single().unwrap_or_else(Local::now)
+}
+
+/// A 128 × 64 picture of `style` exactly as the OLED shows it (same drawing and placement), at
+/// [`thumbnail_time`]. The settings window shows these in its clock gallery.
+pub fn clock_thumbnail(texter: &TextRenderer, style: ClockStyle, twelve_hour: bool, turkish: bool) -> Bitmap {
+    render_clock_screen(texter, 128, 64, style, twelve_hour, false, turkish, thumbnail_time(), (0, 0))
+}
+
 #[cfg(test)]
 mod volume_osd_dedup_tests {
     use super::{clamp_volume_osd_hold, is_new_volume_dial_action, DEFAULT_VOLUME_OSD_HOLD};
@@ -1339,8 +1389,43 @@ mod preview_tests {
         r
     }
 
-    const STYLES: [ClockStyle; 5] =
-        [ClockStyle::DigitalOriginal, ClockStyle::DigitalBold, ClockStyle::AnalogRound, ClockStyle::AnalogSquare, ClockStyle::CasioF91W];
+    const STYLES: [ClockStyle; 12] = [
+        ClockStyle::DigitalOriginal,
+        ClockStyle::DigitalBold,
+        ClockStyle::AnalogRound,
+        ClockStyle::AnalogSquare,
+        ClockStyle::CasioF91W,
+        ClockStyle::Design(designs::Design::CleanDigital),
+        ClockStyle::Design(designs::Design::BigBold),
+        ClockStyle::Design(designs::Design::SplitTech),
+        ClockStyle::Design(designs::Design::RightCalendar),
+        ClockStyle::Design(designs::Design::ModernAnalog),
+        ClockStyle::Design(designs::Design::ModernSquare),
+        ClockStyle::Design(designs::Design::MinimalPill),
+    ];
+
+    #[test]
+    fn a_thumbnail_is_the_screen_the_oled_shows() {
+        let texter = TextRenderer::new_pixel_operator();
+        for style in STYLES {
+            let thumb = clock_thumbnail(&texter, style, false, false);
+            let screen = render_clock_screen(&texter, 128, 64, style, false, false, false, thumbnail_time(), (0, 0));
+            assert_eq!(thumb, screen, "{style:?}");
+        }
+        // The Casio thumbnail is the real Casio face (it used to be a drawing that did not match the device).
+        let casio = clock_thumbnail(&texter, ClockStyle::CasioF91W, false, false);
+        assert_eq!(casio, casio::render(thumbnail_time(), false, false));
+    }
+
+    #[test]
+    fn designs_are_centred_vertically() {
+        let texter = TextRenderer::new_pixel_operator();
+        for d in [designs::Design::CleanDigital, designs::Design::SplitTech, designs::Design::ModernAnalog] {
+            let screen = render_clock_screen(&texter, 128, 64, ClockStyle::Design(d), false, false, false, at(10, 8, 9), (0, 0));
+            let (_, y0, _, y1) = bounds(&screen).unwrap();
+            assert!(((y0 + y1) as f32 / 2.0 - 31.5).abs() <= 1.5, "{d:?}: rows {y0}..{y1}");
+        }
+    }
 
     #[test]
     fn every_clock_style_renders_a_full_screen_with_lit_pixels() {

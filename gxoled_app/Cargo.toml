@@ -38,6 +38,9 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Threading",
     "Win32_System_SystemInformation",
     "Win32_System_Registry",
+    # System Monitor (hwmon.rs): sensor apps' shared memory, GPU performance counters
+    "Win32_System_Memory",
+    "Win32_System_Performance",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     # Modern window host (modern_window.rs)

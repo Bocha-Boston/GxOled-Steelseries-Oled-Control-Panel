@@ -1,11 +1,11 @@
 //! Frame sources that run outside the render thread and hand over whole 128 × 64 frames: the Go helper (SteelClock
-//! animations, the audio visualizer, the screen mirror) and the webcam. At most one runs at a time; which one is
+//! animations, the audio visualizer, the screen mirror), the webcam, and GxOled's own System Monitor and Calculator. At most one runs at a time; which one is
 //! decided from the settings by [`desired`] and the main loop starts / replaces / stops it accordingly.
 #![cfg(target_os = "windows")]
 
 use crate::{
-    Config, GoAnimation, go_bridge, webcam,
-    widgets::{ScreenMirrorSettings, WebcamSettings, WidgetKind},
+    Config, GoAnimation, go_bridge, native, webcam,
+    widgets::{CalculatorSettings, MonitorSettings, ScreenMirrorSettings, WebcamSettings, WidgetKind},
 };
 use gxoled_lib::Bitmap;
 use std::sync::{Arc, mpsc::Receiver};
@@ -20,6 +20,8 @@ pub enum Source {
     /// Widgets page.
     ScreenMirror(ScreenMirrorSettings),
     Webcam(WebcamSettings),
+    Monitor(MonitorSettings),
+    Calculator(CalculatorSettings),
 }
 
 impl Source {
@@ -30,6 +32,8 @@ impl Source {
             Source::Visualizer => if turkish { "Ses görselleştirici" } else { "Audio visualizer" },
             Source::ScreenMirror(_) => if turkish { "Ekran yansıtma" } else { "Screen Mirror" },
             Source::Webcam(_) => if turkish { "Webcam yansıtma" } else { "Webcam Mirror" },
+            Source::Monitor(_) => if turkish { "Sistem monitörü" } else { "System Monitor" },
+            Source::Calculator(_) => if turkish { "Hesap makinesi" } else { "Calculator" },
         }
     }
 }
@@ -41,6 +45,8 @@ pub fn desired(config: &Config, visualizer: bool) -> Option<Source> {
         return Some(match kind {
             WidgetKind::ScreenMirror => Source::ScreenMirror(config.screen_mirror),
             WidgetKind::WebcamMirror => Source::Webcam(config.webcam_mirror),
+            WidgetKind::SystemMonitor => Source::Monitor(config.monitor),
+            WidgetKind::Calculator => Source::Calculator(config.calculator),
         });
     }
     if let Some(animation) = config.go_animation {
@@ -53,6 +59,7 @@ pub fn desired(config: &Config, visualizer: bool) -> Option<Source> {
 pub enum Feed {
     Go(go_bridge::Runner),
     Webcam(webcam::Runner),
+    Native(native::Runner),
 }
 
 /// Why a source could not start.
@@ -77,6 +84,8 @@ impl Feed {
                 let permanent = e.downcast_ref::<webcam::NoCamera>().is_some();
                 StartError { message: format!("{e:#}"), permanent }
             }),
+            Source::Monitor(settings) => native::Runner::monitor(*settings).map(Feed::Native).map_err(transient),
+            Source::Calculator(settings) => native::Runner::calculator(*settings, turkish).map(Feed::Native).map_err(transient),
         }
     }
 
@@ -84,6 +93,7 @@ impl Feed {
         match self {
             Feed::Go(runner) => runner.is_alive(),
             Feed::Webcam(runner) => runner.is_alive(),
+            Feed::Native(runner) => runner.is_alive(),
         }
     }
 
@@ -91,6 +101,7 @@ impl Feed {
         match self {
             Feed::Go(runner) => runner.diagnostic(),
             Feed::Webcam(runner) => runner.diagnostic(),
+            Feed::Native(runner) => runner.diagnostic(),
         }
     }
 
@@ -98,6 +109,7 @@ impl Feed {
         match self {
             Feed::Go(runner) => &runner.frames,
             Feed::Webcam(runner) => &runner.frames,
+            Feed::Native(runner) => &runner.frames,
         }
     }
 }
@@ -120,6 +132,10 @@ mod tests {
         assert_eq!(desired(&c, true), Some(Source::Webcam(c.webcam_mirror)));
         c.widget = Some(WidgetKind::ScreenMirror);
         assert_eq!(desired(&c, false), Some(Source::ScreenMirror(c.screen_mirror)));
+        c.widget = Some(WidgetKind::SystemMonitor);
+        assert_eq!(desired(&c, true), Some(Source::Monitor(c.monitor)));
+        c.widget = Some(WidgetKind::Calculator);
+        assert_eq!(desired(&c, true), Some(Source::Calculator(c.calculator)));
     }
 
     #[test]

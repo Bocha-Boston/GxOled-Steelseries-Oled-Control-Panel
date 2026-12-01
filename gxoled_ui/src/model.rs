@@ -152,6 +152,8 @@ pub struct UiModel {
     /// "v0.5.3" style label for the footer / info rows.
     pub version: String,
     pub qr: Option<Image>,
+    /// 128 × 64 previews drawn by the application (clock, media and monitor galleries), by action id.
+    pub thumbs: Vec<(u32, Vec<bool>)>,
     pub studio: StudioModel,
     /// Profile name shown under the editor heading (editor surface only).
     pub editor_title: String,
@@ -181,6 +183,7 @@ impl Default for UiModel {
             device_name: "SteelSeries Arctis Nova Pro Wireless".to_owned(),
             version: "v0.0.0".to_owned(),
             qr: None,
+            thumbs: Vec::new(),
             studio: StudioModel::default(),
             editor_title: String::new(),
             editor_status: String::new(),
@@ -192,6 +195,11 @@ impl Default for UiModel {
 impl UiModel {
     pub fn is_checked(&self, id: u32) -> bool {
         self.checked.contains(&id)
+    }
+
+    /// The preview picture of `id`, if the application supplied one.
+    pub fn thumb(&self, id: u32) -> Option<&[bool]> {
+        self.thumbs.iter().find(|(i, _)| *i == id).map(|(_, px)| px.as_slice())
     }
 
     pub fn set_oled_bitmap<I: IntoIterator<Item = bool>>(&mut self, pixels: I) {
@@ -216,6 +224,8 @@ pub enum UiEvent {
     PageChanged(Page),
     /// Escape was pressed: hide the window.
     Close,
+    /// A key typed while the calculator runs and the Widgets page is shown (one of `ids::CALC_KEYS`).
+    CalcKey(char),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

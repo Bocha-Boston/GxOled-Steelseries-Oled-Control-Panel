@@ -304,7 +304,7 @@ fn clock_face(c: &mut Ctx, kind: u32, r: Rect) {
             c.sc.line(cx, cy, cx, cy - side * 0.32, white, 2.0);
             c.sc.line(cx, cy, cx + side * 0.26, cy + side * 0.1, white, 1.6);
         }
-        _ => {
+        ids::STYLE_CASIO => {
             let w = r.w * 0.72;
             let lcd = Rect::new(cx - w / 2.0, cy - s * 0.30, w, s * 0.60);
             c.sc.rect_border(lcd, 4.0, "none", white, 1.2);
@@ -312,27 +312,24 @@ fn clock_face(c: &mut Ctx, kind: u32, r: Rect) {
             c.sc.text_mid(lcd.right() - 8.0, cy + s * 0.08, "58", &Text::new(s * 0.17, 600, white).end());
             c.sc.text_mid(lcd.x + 9.0, cy - s * 0.17, "WED", &Text::new(s * 0.11, 600, white));
         }
+        // Everything else has a picture from the application only.
+        _ => {}
     }
 }
 
-fn clock(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
-    let styles = [
-        (ids::STYLE_DIGITAL, c.t("Digital Standard", "Dijital Standart")),
-        (ids::STYLE_DIGITAL_BOLD, c.t("Digital Big", "Dijital Büyük")),
-        (ids::STYLE_ANALOG_ROUND, c.t("Analog Round", "Analog Yuvarlak")),
-        (ids::STYLE_ANALOG_SQUARE, c.t("Analog Square", "Analog Kare")),
-        (ids::STYLE_CASIO, "Casio Digital Dial"),
-    ];
+/// A card of selectable 128 × 64 previews (radio tiles): the clock styles, the media styles and the monitor styles.
+/// Each tile shows `UiModel::thumbs[id]` when the application supplied it. Returns the card.
+fn gallery(c: &mut Ctx, l: &Layout, y: f32, icon: &str, tone: Tone, title: &str, items: &[(u32, String)]) -> Rect {
     let inner = l.lw - 48.0;
     let cols: usize = if inner >= 560.0 { 3 } else if inner >= 360.0 { 2 } else { 1 };
     let gap = 14.0;
     let tw = (inner - gap * (cols as f32 - 1.0)) / cols as f32;
     let pv_h = (tw - 20.0) / 2.0;
     let th = 10.0 + pv_h + 10.0 + 33.0 + 10.0;
-    let rows = styles.len().div_ceil(cols) as f32;
+    let rows = items.len().div_ceil(cols) as f32;
     let card = Rect::new(l.lx, y, l.lw, 79.0 + rows * th + (rows - 1.0) * gap + 24.0);
-    let by = c.card(card, "watch", Tone::Orange, c.t("Clock style", "Saat tarzı"));
-    for (i, (id, label)) in styles.iter().enumerate() {
+    let by = c.card(card, icon, tone, title);
+    for (i, (id, label)) in items.iter().enumerate() {
         let (col, row) = (i % cols, i / cols);
         let t = Rect::new(l.lx + 24.0 + col as f32 * (tw + gap), by + row as f32 * (th + gap), tw, th);
         let on = c.checked(*id);
@@ -348,7 +345,12 @@ fn clock(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
         c.sc.rect_border(t, 13.0, bg, border, 1.0);
         let screen = Rect::new(t.x + 10.0, t.y + 10.0, tw - 20.0, pv_h);
         c.sc.rect_border(screen, 8.0, c.p.oled_bg, c.p.oled_border, 1.0);
-        clock_face(c, *id, screen);
+        if c.m.thumb(*id).is_some() {
+            // The real picture the OLED shows (drawn by the application with the device's own code).
+            c.sc.overlay(screen.inset(1.0), OverlayKind::Thumb(*id), 7.0);
+        } else {
+            clock_face(c, *id, screen);
+        }
         let cy = screen.bottom() + 10.0 + 16.5;
         let accent = c.p.accent;
         let ring = c.p.ring;
@@ -363,6 +365,27 @@ fn clock(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
         c.sc.hit(t, *id, HitKind::Click, true);
         c.focus_ring(*id, t, 13.0);
     }
+    card
+}
+
+fn clock(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
+    let s = |c: &Ctx, en: &str, tr: &str| c.t(en, tr).to_owned();
+    let styles = [
+        (ids::STYLE_DIGITAL, s(c, "Digital Standard", "Dijital Standart")),
+        (ids::STYLE_DIGITAL_BOLD, s(c, "Digital Big", "Dijital Büyük")),
+        (ids::STYLE_ANALOG_ROUND, s(c, "Analog Round", "Analog Yuvarlak")),
+        (ids::STYLE_ANALOG_SQUARE, s(c, "Analog Square", "Analog Kare")),
+        (ids::STYLE_CASIO, "Casio Digital Dial".to_owned()),
+        (ids::STYLE_CLEAN, s(c, "Clean Digital", "Sade Dijital")),
+        (ids::STYLE_BIG_BOLD, s(c, "Big Bold", "Büyük Kalın")),
+        (ids::STYLE_SPLIT, s(c, "Split Tech", "Takvimli Sol")),
+        (ids::STYLE_RIGHT_CAL, s(c, "Right Calendar", "Takvimli Sağ")),
+        (ids::STYLE_MODERN_ANALOG, s(c, "Modern Analog", "Modern Analog")),
+        (ids::STYLE_MODERN_SQUARE, s(c, "Modern Square", "Modern Kare")),
+        (ids::STYLE_PILL, s(c, "Minimal Pill", "Minimal Çerçeve")),
+    ];
+    let title = c.t("Clock style", "Saat tarzı");
+    let card = gallery(c, l, y, "watch", Tone::Orange, title, &styles);
     let mut y = card.bottom() + GAP;
     let tcard = Rect::new(l.lx, y, l.lw, 141.0);
     let by = c.card(tcard, "timer", Tone::Blue, c.t("Time display", "Saat gösterimi"));
@@ -600,6 +623,12 @@ fn gif_studio(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let status_h = if status.is_empty() { 0.0 } else { 30.0 };
     let card = Rect::new(l.lx, y, l.lw, 79.0 + name_h + dh + 20.0 + 44.0 + 12.0 + 44.0 + status_h + 24.0);
     let by = c.card(card, "image-play", Tone::Blue, c.t("GIF Library", "GIF Kitaplığı"));
+    if loaded {
+        // Small "eject": removes this GIF and puts the sample back (paused, Cover).
+        let label = c.t("Remove", "Kaldır");
+        let ew = (c.eng.text_width(label, 15.0, 600, 0.0) + 22.0 + 30.0).max(96.0);
+        c.button(Rect::new(card.right() - 24.0 - ew, card.y + 24.0, ew, 35.0), ids::STUDIO_EJECT, label, ButtonKind::Secondary, Some("x"));
+    }
     let mut ty = by - 4.0;
     if loaded {
         let text = c.p.text;
@@ -924,9 +953,27 @@ fn media(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
         c.t("Audio Visualizer", "Ses görselleştirici"),
         c.t("Spectrum of the sound while music plays", "Müzik çalarken sesin spektrumu"),
     );
-    let y2 = v.bottom() + GAP;
+    let st = |c: &Ctx, en: &str, tr: &str| c.t(en, tr).to_owned();
+    let styles = [
+        (ids::MEDIA_STYLE_BASE, st(c, "Classic text", "Klasik metin")),
+        (ids::MEDIA_STYLE_BASE + 1, "Modern Card".to_owned()),
+        (ids::MEDIA_STYLE_BASE + 2, "Compact Bar".to_owned()),
+        (ids::MEDIA_STYLE_BASE + 3, "Centered Studio".to_owned()),
+        (ids::MEDIA_STYLE_BASE + 4, "Ultra Minimal".to_owned()),
+    ];
+    let title = c.t("Media style", "Medya görünümü");
+    let gal = gallery(c, l, v.bottom() + GAP, "list-music", Tone::Green, title, &styles);
+    let y2 = gal.bottom() + GAP;
     let items = [
         c.t("Media replaces the clock while music is playing.", "Müzik çalarken medya ekranı saatin yerine geçer."),
+        c.t(
+            "The styles show the progress (elapsed / total time) when the player reports it: Spotify, browsers with YouTube or Netflix, the Media Player app and most players do; VLC 3 does not report to Windows' media controls.",
+            "Görünümler, oynatıcı bildiriyorsa ilerlemeyi (geçen / toplam süre) gösterir: Spotify, YouTube veya Netflix açık tarayıcılar, Medya Oynatıcı uygulaması ve çoğu oynatıcı bildirir; VLC 3 Windows medya denetimlerine bildirmez.",
+        ),
+        c.t(
+            "The Minimal Pill clock style shows the media itself: its bottom bar follows the progress and the title appears under the time; the visualizer stays off while it is chosen.",
+            "Minimal Çerçeve saat tarzı medyayı kendisi gösterir: alttaki çubuk ilerlemeyi izler, başlık saatin altında görünür; bu tarz seçiliyken görselleştirici kapalı kalır.",
+        ),
         c.t(
             "With the visualizer on, the OLED shows the spectrum of what you hear; with both on, a new track shows its title and artist for 5 seconds first.",
             "Görselleştirici açıkken OLED duyduğunuz sesin spektrumunu gösterir; ikisi de açıksa yeni parçanın başlığı ve sanatçısı önce 5 saniye görünür.",
@@ -1091,25 +1138,88 @@ fn widgets(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     camera.draw(c, x, gy, c.t("Camera", "Kamera"));
     bottom = card.bottom() + GAP;
 
-    // ── What comes next ──
-    let note = c.t(
-        "This page is the home of everything that does not fit elsewhere. System monitors are planned next: CPU, GPU, memory, network and disk I/O.",
-        "Bu sayfa başka bir yere sığmayan her şeyin yeri. Sıradaki planlananlar sistem monitörleri: CPU, GPU, bellek, ağ ve disk G/Ç.",
+    // ── System Monitor (v0.8.0) ──
+    let running = c.checked(ids::WIDGET_MONITOR_ON);
+    let desc = c.t(
+        "CPU, GPU and memory load and temperatures, and the frame rate of the running game. GxOled measures the load itself; temperatures and FPS come from a sensor app you run: HWiNFO, AIDA64, LibreHardwareMonitor or RivaTuner Statistics Server. A value nobody provides shows as --.",
+        "CPU, GPU ve bellek yükü ile sıcaklıklar ve çalışan oyunun kare hızı. Yükü GxOled kendisi ölçer; sıcaklık ve FPS çalıştırdığınız bir sensör uygulamasından gelir: HWiNFO, AIDA64, LibreHardwareMonitor veya RivaTuner Statistics Server. Kimsenin vermediği değer -- görünür.",
     );
-    let note_h = c.paragraph_height(text_w, note, 14.0);
-    let card = Rect::new(l.lx, bottom, l.lw, 79.0 + note_h + 18.0 + 30.0 + 24.0);
-    let by = c.card(card, "activity", Tone::Green, c.t("Coming next", "Sırada"));
-    let after = c.paragraph(x, by - 4.0, text_w, note, 14.0, muted);
-    let mut ix = x;
-    let iy = after + 18.0;
-    for (icon, label) in [("cpu", "CPU"), ("gauge", "GPU"), ("memory-stick", c.t("Memory", "Bellek")), ("network", c.t("Network", "Ağ")), ("hard-drive", "Disk I/O")] {
-        let dim = c.p.text_dim;
-        c.sc.icon(icon, ix, iy + 2.0, 18.0, dim, 2.0);
-        c.sc.text_mid(ix + 26.0, iy + 11.0, label, &Text::new(14.0, 500, dim));
-        ix += 26.0 + c.eng.text_width(label, 14.0, 500, 0.0) + 22.0;
-        if ix > x + text_w - 80.0 {
-            break;
-        }
+    let desc_h = c.paragraph_height(text_w, desc, 14.0);
+    let mstyles = [
+        (ids::MONITOR_STYLE_BASE, s(c, "3 columns", "3 sütun")),
+        (ids::MONITOR_STYLE_BASE + 1, s(c, "Meter bars", "Gösterge çubukları")),
+        (ids::MONITOR_STYLE_BASE + 2, s(c, "Compact split", "Kompakt bölmeli")),
+        (ids::MONITOR_STYLE_BASE + 3, s(c, "History graphs", "Geçmiş grafikleri")),
+    ];
+    let extra = ChipGroup::new(c, text_w, vec![(ids::MONITOR_FPS, s(c, "Third column: FPS (else installed memory)", "Üçüncü sütun: FPS (yoksa toplam bellek)"), Some("gauge"))], 1);
+    let sources = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::MONITOR_SRC_HWINFO, "HWiNFO".to_owned(), Some("thermometer")),
+            (ids::MONITOR_SRC_AIDA64, "AIDA64".to_owned(), Some("thermometer")),
+            (ids::MONITOR_SRC_LHM, "LibreHardwareMonitor".to_owned(), Some("thermometer")),
+            (ids::MONITOR_SRC_RTSS, "RivaTuner (RTSS)".to_owned(), Some("gauge")),
+        ],
+        2,
+    );
+    let note = c.t(
+        "HWiNFO: Settings → Shared Memory Support. AIDA64: Preferences → External Applications → Enable shared memory. LibreHardwareMonitor: Options → Remote Web Server → Run (port 8085, read on this PC only). RTSS: just run it. CPUID HWMonitor offers no interface other programs can read.",
+        "HWiNFO: Ayarlar → Shared Memory Support. AIDA64: Preferences → External Applications → Enable shared memory. LibreHardwareMonitor: Options → Remote Web Server → Run (8085 portu, yalnızca bu bilgisayarda okunur). RTSS: çalıştırmanız yeterli. CPUID HWMonitor başka programların okuyabileceği bir arayüz sunmaz.",
+    );
+    let note_h = c.paragraph_height(text_w, note, 13.0);
+    let card = Rect::new(l.lx, bottom, l.lw, widget_card_height(desc_h, &[&extra, &sources]) + note_h + 12.0);
+    let by = c.card(card, "cpu", Tone::Green, c.t("System Monitor", "Sistem monitörü"));
+    let after = c.paragraph(x, by - 4.0, text_w, desc, 14.0, muted);
+    let mut gy = widget_controls(c, card, x, after + 16.0, text_w, ids::WIDGET_MONITOR, running);
+    gy = extra.draw(c, x, gy, c.t("Layout", "Düzen"));
+    gy = sources.draw(c, x, gy, c.t("Read from", "Okunacak uygulamalar"));
+    c.paragraph(x, gy - 6.0, text_w, note, 13.0, muted);
+    let title = c.t("System monitor style", "Sistem monitörü görünümü");
+    let gal = gallery(c, l, card.bottom() + GAP, "activity", Tone::Green, title, &mstyles);
+    bottom = gal.bottom() + GAP;
+
+    // ── Calculator (v0.8.0) ──
+    let running = c.checked(ids::WIDGET_CALC_ON);
+    let desc = c.t(
+        "A calculator on the OLED. Type with the keypad below, with your keyboard while this page is open, or — if you allow it — with the numeric keypad in any app while the calculator runs.",
+        "OLED'de bir hesap makinesi. Aşağıdaki tuşlarla, bu sayfa açıkken klavyenizle ya da — izin verirseniz — hesap makinesi çalışırken her uygulamada sayısal tuş takımıyla yazın.",
+    );
+    let desc_h = c.paragraph_height(text_w, desc, 14.0);
+    let opts = ChipGroup::new(
+        c,
+        text_w,
+        vec![
+            (ids::CALC_CAPTURE, s(c, "Numeric keypad types into it in every app while it runs", "Çalışırken sayısal tuş takımı her uygulamada ona yazar"), Some("keyboard")),
+            (ids::CALC_HOTKEY, s(c, "Ctrl+Insert starts / stops it from anywhere", "Ctrl+Insert her yerden başlatır / durdurur"), Some("keyboard")),
+        ],
+        1,
+    );
+    let key_h = 40.0;
+    let pad_h = 5.0 * key_h + 4.0 * 8.0;
+    let card = Rect::new(l.lx, bottom, l.lw, widget_card_height(desc_h, &[&opts]) + pad_h + 18.0);
+    let by = c.card(card, "calculator", Tone::Orange, c.t("Calculator", "Hesap makinesi"));
+    let after = c.paragraph(x, by - 4.0, text_w, desc, 14.0, muted);
+    let mut gy = widget_controls(c, card, x, after + 16.0, text_w, ids::WIDGET_CALC, running);
+    gy = opts.draw(c, x, gy, c.t("Keyboard", "Klavye"));
+    // Keypad: 4 columns × 5 rows, at most 360 du wide.
+    let pad_w = text_w.min(360.0);
+    let kw = (pad_w - 3.0 * 8.0) / 4.0;
+    for (i, key) in ids::CALC_KEYS.iter().enumerate() {
+        let (col, row) = ((i % 4) as f32, (i / 4) as f32);
+        let r = Rect::new(x + col * (kw + 8.0), gy + row * (key_h + 8.0), kw, key_h);
+        let label = match key {
+            'C' => "C".to_owned(),
+            'E' => "CE".to_owned(),
+            '<' => "←".to_owned(),
+            '*' => "×".to_owned(),
+            '/' => "÷".to_owned(),
+            '-' => "−".to_owned(),
+            '(' => "( )".to_owned(),
+            other => other.to_string(),
+        };
+        let kind = if *key == '=' { ButtonKind::Primary } else { ButtonKind::Secondary };
+        c.button(r, ids::CALC_KEY_BASE + i as u32, &label, kind, None);
     }
     card.bottom()
 }
