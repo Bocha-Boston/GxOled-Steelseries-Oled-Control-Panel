@@ -1,7 +1,7 @@
 # Known issues and limits
 
-*State of v0.7.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0 added to the list, and
-limits a user can run into.
+*State of v0.8.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0 and v0.8.0 added to the
+list, and limits a user can run into.
 What *was* fixed is in [`../CHANGELOG.md`](../CHANGELOG.md). Nothing here was tested on a real PC with a base station:
 see [Not verified](#not-verified-on-real-hardware) at the end.
 
@@ -13,6 +13,10 @@ kipinde AM/PM işareti yok; GIF Studio çok büyük kaynaklarda ince çizgileri 
 gerçek bir baz istasyonunda denenmedi. v0.7.0: Windows ile başlat sorunu giderildi; gömülü Go yardımcısının kaynaktan
 derlendiği artık CI'da bayt bayt doğrulanıyor. Eklentiler (ekran / webcam yansıtma) ve ses görselleştirici gerçek bir
 masaüstünde, kamerada ve müzikle denenmedi; derlemeden eklenti yükleyen bir eklenti sistemi yok (`docs/WIDGETS.md`).
+Ekran ve webcam yansıtmanın gerçek bir bilgisayarda çalıştığını proje sahibi bildirdi (v0.8.0 öncesi). v0.8.0: sistem
+izleyicide CPU sıcaklığı ve FPS yalnızca bir sensör uygulamasıyla (RTSS, HWiNFO, AIDA64, LibreHardwareMonitor) gelir;
+HWMonitor desteklenmez; VLC 3 ilerleme bildirmez; OLED_Customizer'ın `widget_89` (Spectrum Ticker) tasarımı ve Lottie
+JSON'ları yoktur. v0.8.0'ın hiçbir yeniliği gerçek bir baz istasyonunda denenmedi.
 
 ## How this list was made
 
@@ -187,8 +191,48 @@ quality only.
 - **Waiting for the base station:** *Start with Windows* now reacts at once, but other switches that need the device
   (brightness, screen shift, GIF start / stop …) are still queued until the base station is found, as in v0.6.2.
 - **Sample GIF:** supplied by the maintainer; its origin and licence are not documented in the repository.
-- **Not in this release:** third-party plugin packages that add new effects without rebuilding GxOled, data providers
-  and system monitors (CPU, GPU, memory, network, disk), and a profile / plugin manager. See `docs/WIDGETS.md`.
+- **Not in this release:** third-party plugin packages that add new effects without rebuilding GxOled. (System monitors
+  and SteelClock's CPU / GPU / memory / network / disk widgets came in v0.8.0.) See `docs/WIDGETS.md`.
+
+## System monitor, calculator, media styles and animations (v0.8.0)
+
+- **CPU temperature and the frame rate need a sensor app.** Windows gives a normal program no CPU temperature; GxOled
+  reads it from HWiNFO, AIDA64 or LibreHardwareMonitor / OpenHardwareMonitor only while one of them runs with its
+  sharing switched on, and the frame rate only from RTSS. Without them those values show `--`. HWiNFO's free version
+  switches its shared memory off after 12 hours. The sensor names GxOled looks for (e.g. "CPU Package", "Tctl/Tdie",
+  "GPU Temperature") are the common ones; an unusual board or a translated sensor app can name them differently, and
+  then the value stays `--`. Which sensor of several is used is GxOled's choice (the first match), not the user's.
+- **FPS only for the window in front:** RTSS also measures browsers and chat apps; GxOled shows the frame rate only
+  when the program in the foreground is one RTSS measures, so a game on a second monitor while you type elsewhere
+  shows `--`.
+- **CPUID HWMonitor is not supported**: it has no interface other programs can read (no shared memory, no web server).
+- **GPU load without NVIDIA** comes from Windows' "GPU Engine" counters: the 3D engines' use summed over all programs
+  (like Task Manager's "3D" graph), capped at 100 %. It can differ from the vendor tool's figure, and with several GPUs
+  (e.g. integrated + dedicated) it adds them up. GPU temperature needs NVIDIA's driver or a sensor app. With NVML, the
+  first GPU it lists is used.
+- **LibreHardwareMonitor:** GxOled asks its web server on `127.0.0.1:8085` (fixed port). A server on another port is
+  not found; while it does not answer, GxOled asks again only every 10 seconds.
+- **Calculator keypad capture:** while it runs, the numeric keypad is the calculator's in every app (that is the point,
+  but a spreadsheet user may be surprised; switch *Capture the numeric keypad* off). With Num Lock off the keypad sends
+  arrow keys, which the calculator ignores. Ctrl+Insert (off by default) is "copy" in some apps. A program that runs
+  as administrator does not pass its keys to a hook of a normal program, so the keypad stays with that program.
+- **Media progress** comes from Windows' media session. VLC 3 does not report to it; players that report no position
+  show an empty bar. The position is extrapolated between the player's updates (rate clamped to 0.25 – 4 ×), so after a
+  seek the bar can lag for a moment until the player reports again.
+- **Not recreated from OLED_Customizer:** `widget_89` (Spectrum Ticker). Its fonts (DS-Digital, Verdana Bold, Munro
+  Small) are not used — the designs are drawn with open fonts at the same pixel sizes, placed so that the text lands
+  on the same rows as in the original's preview; letters can be a pixel or two narrower or wider than Verdana's, and
+  the seven-segment digits are GxOled's own drawing — and the battery icon was left out on request. Big Bold puts
+  AM / PM 4 rows higher than the original (inside the block that is placed on the screen); Clean Digital shows AM / PM
+  although the original does so only without seconds (GxOled always shows them).
+- **NVML on laptops with switchable graphics** (an assumption, not measured): asking the NVIDIA driver for the GPU
+  temperature once a second may keep a sleeping NVIDIA GPU awake and cost battery. Stop the System Monitor on
+  battery if that matters.
+- **Profiles from SteelClock:** widgets that need the internet or read other programs (weather, Telegram, Spotify,
+  hwmon, clipboard …) are removed on import and named. **Lottie** JSON files are not SteelClock profiles; convert one to
+  a GIF for GIF Studio. A new effect still needs new code in the helper.
+- **Classic settings window:** has the new clock styles and every animation, but not the media styles, the system
+  monitor or the calculator (modern window and tray only).
 
 ## Release page
 
@@ -211,7 +255,11 @@ a SteelSeries base station. Specifically **not** verified: how the new icons loo
 scaling included); the red tray icon and its tooltip when the DAC is unplugged; GIF and animation speed on the real OLED (the figures come
 from a model of the render loop); the supervised Go helper with a bad profile; the *Start with Windows* repair; the minimised-window
 behaviour; the movement of the two fixed clock styles on the real panel; v0.7.0's visualizer with real music, the screen and webcam
-mirrors on a real desktop and camera, the welcome GIF on a first start and the *Start with Windows* switch through a real sign-in; file dialogs, DPI changes between monitors, DWM caption colours and the
+mirrors on a real desktop and camera (the owner has since reported that both mirrors work), the welcome GIF on a first start and the *Start with Windows* switch through a real sign-in; everything new in v0.8.0
+on the real OLED and with real software: the six clock designs and the Casio thumbnail, the media styles with real players (YouTube,
+Netflix, Spotify, VLC), the system monitor with each sensor app (HWiNFO, AIDA64, LibreHardwareMonitor, RTSS), NVML on a real NVIDIA card,
+the GPU counters on AMD / Intel, the calculator's keypad hook and Ctrl+Insert, the new animations and presets on the panel, and the
+renamed profiles and GIF Studio's *Remove* button on a real desktop; file dialogs, DPI changes between monitors, DWM caption colours and the
 native text control on a real desktop; the Nova Elite (`2244`, unofficial) and the Windows information-collection writes; the OSD hand-off
 timing. GGIF-Studio's own repository could not be fetched during the audit, so "faithful to GGIF-Studio" rests on the documented option set
 and algorithm, not on a line-by-line comparison.

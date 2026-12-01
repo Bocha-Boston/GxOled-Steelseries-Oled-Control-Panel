@@ -5,8 +5,8 @@ Everything that is not the product README lives here. Turkish guides are marked 
 | Document | What it answers |
 | --- | --- |
 | [`BRANCHES-AND-RELEASES.md`](BRANCHES-AND-RELEASES.md) | Which branch/tag/release is what, how a release is made, what must not be touched. |
-| [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) | What the v0.6.2 audit found and did **not** fix, what v0.7.0 left open, what is unverified, and the limits users can hit. |
-| [`WIDGETS.md`](WIDGETS.md) | Widgets page (Screen Mirror, Webcam Mirror), the Audio Visualizer, Hacker Code, layered profiles, what a JSON profile can and cannot do (with a Turkish summary). |
+| [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) | What the v0.6.2 audit found and did **not** fix, what v0.7.0 and v0.8.0 left open, what is unverified, and the limits users can hit. |
+| [`WIDGETS.md`](WIDGETS.md) | Widgets page (System Monitor with its sensor apps, Calculator, Screen Mirror, Webcam Mirror), media styles, the Audio Visualizer, the 24 animations, profile rules and import, what a JSON profile can and cannot do (with a Turkish summary). |
 | [`BRANDING.md`](BRANDING.md) | The logo and icon set: what each file is for, the colour rules (black = running, red = no base station), how to regenerate everything. |
 | [`VOLUME_OSD_HANDOFF.md`](VOLUME_OSD_HANDOFF.md) | Why GxOled used to return 4–6 s after a knob turn, how v0.5.2 fixes it, what was ruled out. |
 | [`GIF-STUDIO.md`](GIF-STUDIO.md) | The GIF Studio editor: every setting and its range, the processing order, playback timing, project files, limits, what is not included, what is verified. |
