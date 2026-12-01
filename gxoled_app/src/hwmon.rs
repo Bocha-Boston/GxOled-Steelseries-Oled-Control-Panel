@@ -222,7 +222,8 @@ pub fn parse_hwinfo(mem: &[u8]) -> Option<Readings> {
             }
         }
     }
-    r.ram_used_gb = ram_used_mb.map(|mb| mb * 1.048_576 / 1000.0);
+    // The sensor apps' "MB" are MiB; the designs show GiB, like the original (1024³ bytes).
+    r.ram_used_gb = ram_used_mb.map(|mb| mb / 1024.0);
     Some(r)
 }
 
@@ -257,7 +258,8 @@ pub fn parse_aida64(text: &str) -> Option<Readings> {
             _ => {}
         }
     }
-    r.ram_used_gb = ram_used_mb.map(|mb| mb * 1.048_576 / 1000.0);
+    // The sensor apps' "MB" are MiB; the designs show GiB, like the original (1024³ bytes).
+    r.ram_used_gb = ram_used_mb.map(|mb| mb / 1024.0);
     found.then_some(r)
 }
 
@@ -379,8 +381,8 @@ pub fn parse_lhm(json: &serde_json::Value) -> Option<Readings> {
             .and_then(|v| sane(v, 1.0, 150.0)),
         gpu_load: pick(&gpu, "Load", &["GPU Core", "D3D 3D"]).and_then(|v| sane(v, 0.0, 100.0)),
         gpu_temp: pick(&gpu, "Temperature", &["GPU Core", "GPU Hot Spot"]).and_then(|v| sane(v, 1.0, 150.0)),
-        // LHM reports memory in GB (2^30 bytes).
-        ram_used_gb: mem_used.and_then(|v| sane(v * 1.073_741_824, 0.01, 1.0e6)),
+        // LHM reports memory in GB of 2^30 bytes, the unit the designs show.
+        ram_used_gb: mem_used.and_then(|v| sane(v, 0.01, 1.0e6)),
         ram_load: mem_load.and_then(|v| sane(v, 0.0, 100.0)),
         fps: None,
     })
@@ -529,15 +531,16 @@ mod win {
         })
     }
 
-    /// (used GB, total GB, load %), in GB of 10^9 bytes like the designs.
+    /// (used GB, total GB, load %), in GB of 1024³ bytes like the original's designs (a 32 GiB PC shows "32GB").
     fn memory() -> Option<(f32, f32, f32)> {
         let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
         m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
         if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 || m.ullTotalPhys == 0 {
             return None;
         }
-        let total = m.ullTotalPhys as f64 / 1e9;
-        let used = (m.ullTotalPhys - m.ullAvailPhys) as f64 / 1e9;
+        const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+        let total = m.ullTotalPhys as f64 / GIB;
+        let used = m.ullTotalPhys.saturating_sub(m.ullAvailPhys) as f64 / GIB;
         Some((used as f32, total as f32, m.dwMemoryLoad as f32))
     }
 
@@ -864,7 +867,7 @@ mod tests {
             (Some(56.2), Some(61.8), Some(38.0), Some(84.0))
         );
         assert_eq!((r.ram_load, r.fps.map(|f| f.round())), (Some(57.0), Some(144.0)));
-        assert!((r.ram_used_gb.unwrap() - 18.4).abs() < 0.05, "{:?}", r.ram_used_gb);
+        assert!((r.ram_used_gb.unwrap() - 17.137).abs() < 0.01, "{:?}", r.ram_used_gb);
         mem[0..4].copy_from_slice(b"DEAD");
         assert_eq!(parse_hwinfo(&mem), None, "HWiNFO stopped publishing");
         // A count beyond the buffer is not read past its end.
@@ -914,7 +917,7 @@ mod tests {
             (r.cpu_temp, r.cpu_load, r.gpu_temp, r.gpu_load, r.ram_load),
             (Some(56.0), Some(38.0), Some(62.0), Some(84.0), Some(57.0))
         );
-        assert!((r.ram_used_gb.unwrap() - 18.36).abs() < 0.05);
+        assert!((r.ram_used_gb.unwrap() - 17.1).abs() < 0.01);
         assert_eq!(parse_lhm(&serde_json::json!({"Text": "empty"})), None);
     }
 
@@ -946,7 +949,7 @@ mod tests {
         assert_eq!(r.cpu_load, Some(17.5));
         assert_eq!(r.gpu_temp, Some(60.0));
         assert_eq!(r.ram_load, Some(41.0));
-        assert!((r.ram_used_gb.unwrap() - 6.979).abs() < 0.01, "{:?}", r.ram_used_gb);
+        assert_eq!(r.ram_used_gb, Some(6.5), "LHM / OHM GB are already GiB");
     }
 
     #[test]

@@ -274,9 +274,20 @@ impl Seg {
         self.t.round() as i32
     }
 
-    /// Ink width of one character cell.
+    /// Ink width of one character cell. A "1" is narrow, as in DS-Digital (the original's font): its segments
+    /// with as much space on their left, so a time with a 1 is not pushed to the right by an empty half cell
+    /// (measured on OLED_Customizer's preview: the ink and the next digit land within a pixel of the original).
     fn cell(&self, c: char) -> i32 {
-        if c == ':' || c == '.' { self.colon_w() } else { self.w }
+        match c {
+            ':' | '.' => self.colon_w(),
+            '1' => self.one_w(),
+            _ => self.w,
+        }
+    }
+
+    /// Cell of a "1": the segments b and c, and as much space on their left.
+    fn one_w(&self) -> i32 {
+        2 * self.t.round() as i32
     }
 
     /// Space between two neighbouring characters: narrow next to a colon or a point.
@@ -331,11 +342,13 @@ impl Seg {
                 _ => {
                     if let Some((_, segs)) = SEGMENTS.iter().find(|(d, _)| *d == c) {
                         let polys: Vec<_> = segs.chars().map(|s| self.polygon(s)).collect();
+                        // The segments of a "1" are on the right of a full cell; they go to the right of its narrow cell.
+                        let shift = if c == '1' { self.w - self.one_w() } else { 0 };
                         for py in 0..self.h {
                             for px in 0..self.w {
                                 let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
                                 if polys.iter().any(|p| inside(p, fx, fy)) {
-                                    canvas.pixel(pen + px, y + py, on);
+                                    canvas.pixel(pen + px - shift, y + py, on);
                                 }
                             }
                         }
@@ -404,6 +417,21 @@ mod tests {
     }
 
     #[test]
+    fn turkish_capitals_keep_their_accents_apart() {
+        for (name, face) in [("SANS11", &SANS11), ("SANS9", &SANS9)] {
+            for (accented, plain) in [('Ö', 'O'), ('Ü', 'U'), ('Ğ', 'G'), ('İ', 'I')] {
+                let (a, p) = (face.glyph(accented), face.glyph(plain));
+                assert_eq!(a.ch, accented, "{name} has {accented}");
+                // The accent stands above the capital with at least one empty row between them.
+                assert!(a.y < p.y - 1, "{name} {accented}: accent rows above the letter");
+                let gap = (p.y - 1 - a.y) as usize;
+                assert_eq!(a.rows[gap], 0, "{name} {accented}: an empty row under the accent");
+                assert_ne!(a.rows[0], 0, "{name} {accented}: the accent is drawn");
+            }
+        }
+    }
+
+    #[test]
     fn segment_digits_have_the_lcd_shape() {
         let mut b = Bitmap::new(10, 15, false);
         SEG_BIG.draw(&mut b, 0, 0, "8", Align::Left, true);
@@ -411,7 +439,18 @@ mod tests {
         let rows: Vec<&str> = art.lines().collect();
         assert_eq!(rows[0], ".########.", "{art}");
         assert!(rows[3].starts_with("##") && rows[3].ends_with("##"), "{art}");
-        assert_eq!(SEG_BIG.width("19:02:34"), 6 * 10 + 3 * 3 + 2 * (2 + 2 * 2));
+        // A "1" is narrow: 2 px of space, then its 2 px segments.
+        assert_eq!(SEG_BIG.width("19:02:34"), 5 * 10 + 4 + 3 * 3 + 2 * (2 + 2 * 2));
         assert_eq!(SEG_BIG.width("8"), 10);
+        assert_eq!(SEG_BIG.width("1"), 4);
+        let mut one = Bitmap::new(12, 15, false);
+        let left = SEG_BIG.draw(&mut one, 4, 0, "1", Align::Left, true);
+        let cols: Vec<i32> = (0..12).filter(|&x| (0..15).any(|y| one.get(x, y))).collect();
+        assert_eq!((left, cols), (4, vec![6, 7]), "{}", ascii(&one));
+        // "11:11" stays near the middle (the space left of the first 1 counts).
+        let mut c = Bitmap::new(64, 15, false);
+        SEG_BIG.draw(&mut c, 32, 0, "11:11", Align::Center, true);
+        let cols: Vec<i32> = (0..64).filter(|&x| (0..15).any(|y| c.get(x, y))).collect();
+        assert!((cols[0] + cols[cols.len() - 1] - 63).abs() <= 2, "{cols:?}");
     }
 }

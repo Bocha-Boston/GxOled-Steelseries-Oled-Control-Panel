@@ -28,7 +28,7 @@ pub struct HwStats {
     pub cpu_temp: Option<f32>,
     pub gpu_load: Option<f32>,
     pub gpu_temp: Option<f32>,
-    /// GB (10^9 bytes, like the original).
+    /// GB of 1024³ bytes, like the original (`hardware.rs` divides by 1024³).
     pub ram_used_gb: Option<f32>,
     pub ram_total_gb: Option<f32>,
     pub ram_load: Option<f32>,
@@ -85,29 +85,38 @@ const ICON_RAM: &[&str] = &[
     "............",
 ];
 
+/// A value that can be shown: finite and within `-limit..=limit` (a sensor can report NaN or garbage).
+fn shown(v: Option<f32>, limit: f32) -> Option<f32> {
+    v.filter(|v| v.is_finite() && v.abs() <= limit)
+}
+
 fn temp(t: Option<f32>) -> String {
-    t.map(|t| format!("{}°", t.round() as i32))
+    shown(t, 999.0)
+        .map(|t| format!("{}°", t.round() as i32))
         .unwrap_or_else(|| "--".into())
 }
 
 fn pct(v: Option<f32>) -> String {
-    v.map(|v| format!("{}%", v.round().clamp(0.0, 100.0) as i32))
+    shown(v, 1000.0)
+        .map(|v| format!("{}%", v.round().clamp(0.0, 100.0) as i32))
         .unwrap_or_else(|| "--".into())
 }
 
 fn ram_used(s: &HwStats) -> String {
-    s.ram_used_gb.map(|g| format!("{g:.1}G")).unwrap_or_else(|| "--".into())
+    shown(s.ram_used_gb, 99_999.0)
+        .map(|g| format!("{g:.1}G"))
+        .unwrap_or_else(|| "--".into())
 }
 
 /// Frame rate, or the installed memory, for the third column.
 fn ram_sub(s: &HwStats) -> String {
     if s.show_fps {
-        match s.fps {
+        match shown(s.fps, 99_999.0) {
             Some(f) if f >= 1.0 => format!("{} FPS", f.round() as i32),
             _ => "-- FPS".into(),
         }
     } else {
-        s.ram_total_gb
+        shown(s.ram_total_gb, 99_999.0)
             .map(|g| format!("{}GB", g.round() as i32))
             .unwrap_or_else(|| "--".into())
     }
@@ -156,9 +165,9 @@ pub fn render(style: MonitorStyle, s: &HwStats) -> Bitmap {
                 if SANS11.width(bottom) <= room {
                     SANS11.draw(&mut c, cx, 29, bottom, Align::Center, true);
                 } else if SANS9.width(bottom) <= room {
-                    SANS9.draw(&mut c, cx, 30, bottom, Align::Center, true);
+                    SANS9.draw(&mut c, cx, 28, bottom, Align::Center, true);
                 } else {
-                    PIX5.draw(&mut c, cx, 31, bottom, Align::Center, true);
+                    PIX5.draw(&mut c, cx, 28, bottom, Align::Center, true);
                 }
             }
         }
@@ -170,27 +179,27 @@ pub fn render(style: MonitorStyle, s: &HwStats) -> Bitmap {
             ];
             for (y, icon, mid, load, right) in rows {
                 c.art(2, y, icon, true);
-                SANS9.draw(&mut c, 17, y + 3, &mid, Align::Left, true);
+                SANS9.draw(&mut c, 17, y + 2, &mid, Align::Left, true);
                 meter(&mut c, 50, y + 2, 34, 8, load);
                 if SANS9.width(&right) > 40 {
-                    PIX5.draw(&mut c, W - 2, y + 4, &right, Align::Right, true);
+                    PIX5.draw(&mut c, W - 2, y + 2, &right, Align::Right, true);
                 } else {
-                    SANS9.draw(&mut c, W - 2, y + 3, &right, Align::Right, true);
+                    SANS9.draw(&mut c, W - 2, y + 2, &right, Align::Right, true);
                 }
             }
         }
         MonitorStyle::CompactSplit => {
             c.rounded_rect(1, 1, 74, 38, true);
             c.art(4, 4, ICON_CPU, true);
-            SANS9.draw(&mut c, 19, 7, &cpu_t, Align::Left, true);
-            SANS9.draw(&mut c, 71, 7, &cpu_l, Align::Right, true);
+            SANS9.draw(&mut c, 19, 6, &cpu_t, Align::Left, true);
+            SANS9.draw(&mut c, 71, 6, &cpu_l, Align::Right, true);
             c.hline(4, 71, 19, true);
             c.art(4, 22, ICON_GPU, true);
-            SANS9.draw(&mut c, 19, 25, &gpu_t, Align::Left, true);
-            SANS9.draw(&mut c, 71, 25, &gpu_l, Align::Right, true);
+            SANS9.draw(&mut c, 19, 24, &gpu_t, Align::Left, true);
+            SANS9.draw(&mut c, 71, 24, &gpu_l, Align::Right, true);
             c.rounded_rect(78, 1, 49, 38, true);
             c.art(81, 4, ICON_RAM, true);
-            PIX5.draw(&mut c, 96, 8, &ram_u, Align::Left, true);
+            PIX5.draw(&mut c, 96, 7, &ram_u, Align::Left, true);
             meter(&mut c, 82, 18, 41, 7, s.ram_load);
             PIX5.draw(&mut c, 102, 29, &sub, Align::Center, true);
         }
@@ -282,6 +291,14 @@ mod tests {
         no_fps.show_fps = false;
         assert_eq!(ram_sub(&no_fps), "32GB");
         assert_eq!(temp(None), "--", "a missing sensor is never shown as a number");
+        // NaN, infinities and absurd values from a sensor app are not numbers either.
+        assert_eq!(temp(Some(f32::NAN)), "--");
+        assert_eq!(temp(Some(-1e30)), "--");
+        assert_eq!(pct(Some(f32::INFINITY)), "--");
+        let mut odd = s.clone();
+        odd.fps = Some(f32::NAN);
+        odd.ram_used_gb = Some(f32::NAN);
+        assert_eq!((ram_sub(&odd), ram_used(&odd)), ("-- FPS".to_owned(), "--".to_owned()));
     }
 
     #[test]

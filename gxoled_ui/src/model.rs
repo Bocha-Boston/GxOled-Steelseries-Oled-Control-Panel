@@ -224,7 +224,8 @@ pub enum UiEvent {
     PageChanged(Page),
     /// Escape was pressed: hide the window.
     Close,
-    /// A key typed while the calculator runs and the Widgets page is shown (one of `ids::CALC_KEYS`).
+    /// A key typed while the calculator runs and the Widgets page is shown (one of `ids::CALC_KEYS`, or `)`, which
+    /// is typed but has no button).
     CalcKey(char),
 }
 

@@ -8,14 +8,16 @@ so the program draws them pixel-exactly without a font engine and the output nev
 Sources (all under licences that allow this use in a GPL-3.0 program; see THIRD_PARTY_NOTICES.md):
 
   face    font file                                   size  licence
-  SANS11  DejaVu Sans Bold (DejaVuSans-Bold.ttf)      10    Bitstream Vera licence + public domain (DejaVu)
-  SANS9   DejaVu Sans Bold (DejaVuSans-Bold.ttf)       8    "
+  SANS11  DejaVu Sans Bold (DejaVuSans-Bold.ttf)      11    Bitstream Vera + Arev licences, public domain (DejaVu)
+  SANS9   DejaVu Sans Bold (DejaVuSans-Bold.ttf)       9    "
   PIX5    Tiny5, The Tiny5 Project Authors (Gissio) 8    SIL OFL 1.1 (@fontsource/tiny5)
   SEG14   DSEG14 Classic Regular by keshikan (dseg)   10    SIL OFL 1.1 (Reserved Font Name "DSEG")
 
 DejaVu 2.37 comes with Debian's fonts-dejavu-core; Tiny5 is the WOFF of the npm package @fontsource/tiny5 5.3.0
 (subsets latin, latin-ext, cyrillic, greek); DSEG is the npm package dseg 0.46.0. The SHA-256 of every input is
-written into the generated file. Usage:
+written into the generated file. The sizes are those of OLED_Customizer's GDI fonts (Verdana Bold at -11 and -9 px
+em height = 8 and 7 px capitals); a dotted capital I (U+0130), whose dot the hinting drops at these sizes, gets a
+dot of the stem's width two rows above it, like the other accents. Usage:
 
   python3 tools/make_oled_fonts.py DejaVuSans-Bold.ttf DSEG14Classic-Regular.ttf tiny5-*-400-normal.woff
 """
@@ -58,6 +60,9 @@ def glyph(fonts, ch):
                 if mask.getpixel((x, y)):
                     bits |= 1 << x
             rows.append(bits)
+        if ch == "\u0130" and len(rows) > 2 and rows[0] == 0 and rows[1] == 0 and rows[-1]:
+            # The box keeps two rows above the stem for the dot, but the hinted dot is gone: draw it.
+            rows[0] = rows[-1]
         # Trim empty rows and columns (the rasteriser's box can be larger than the ink).
         while rows and rows[0] == 0:
             rows.pop(0)
@@ -130,17 +135,18 @@ def main(argv):
         out.append(f"//   {os.path.basename(path)}  {sha256(path)}")
     out += [
         "//",
-        "// DejaVu Sans Bold: Bitstream Vera licence / public domain. Tiny5 (The Tiny5 Project Authors) and DSEG14 Classic",
-        "// (keshikan, Reserved Font Name \"DSEG\"): SIL Open Font License 1.1. These tables are pictures of the",
-        "// glyphs at one size, not font files; they stay under their fonts' licences (texts in THIRD_PARTY_NOTICES.md).",
+        "// DejaVu Sans Bold: Bitstream Vera and Arev (Tavmjong Bah) licences, DejaVu changes in the public domain.",
+        "// Tiny5 (The Tiny5 Project Authors) and DSEG14 Classic (keshikan, Reserved Font Name \"DSEG\"): SIL Open Font",
+        "// License 1.1. These tables are pictures of the glyphs at one size, not font files; they stay under their fonts'",
+        "// licences (texts in THIRD_PARTY_NOTICES.md).",
         "#![allow(clippy::unreadable_literal)]",
         "use crate::faces::{Face, Glyph};",
         "",
     ]
     total = 0
     for name, fonts, chars, comment, *prop in [
-        ("SANS11", [ImageFont.truetype(dejavu, 10)], TEXT_SET, "Bold sans, 7 px capitals (DejaVu Sans Bold at 10 px)."),
-        ("SANS9", [ImageFont.truetype(dejavu, 8)], TEXT_SET, "Bold sans, 6 px capitals (DejaVu Sans Bold at 8 px)."),
+        ("SANS11", [ImageFont.truetype(dejavu, 11)], TEXT_SET, "Bold sans, 8 px capitals (DejaVu Sans Bold at 11 px, as Verdana Bold -11)."),
+        ("SANS9", [ImageFont.truetype(dejavu, 9)], TEXT_SET, "Bold sans, 7 px capitals (DejaVu Sans Bold at 9 px, as Verdana Bold -9)."),
         ("PIX5", [ImageFont.truetype(p, 8) for p in tiny], TEXT_SET, "Pixel font, 5 px capitals (Tiny5 at 8 px)."),
         ("SEG14", [ImageFont.truetype(dseg, 10)], SEG_SET, "14-segment LCD letters and digits, 10 px (DSEG14 Classic), spaced proportionally.", True),
     ]:

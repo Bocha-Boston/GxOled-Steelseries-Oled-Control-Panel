@@ -238,7 +238,7 @@ pub fn render(style: MediaStyle, m: &MediaFrame) -> Bitmap {
     match style {
         MediaStyle::ModernCard => {
             c.art(2, 2, if m.kind == MediaKind::Music { NOTE_18 } else { PLAY_18 }, true);
-            scrolling_text(&mut c, &SANS11, 24, 4, W - 26, &m.title, false, m.elapsed_ms);
+            scrolling_text(&mut c, &SANS11, 24, 3, W - 26, &m.title, false, m.elapsed_ms);
             scrolling_text(&mut c, &PIX5, 24, 16, W - 26, &m.artist, false, m.elapsed_ms);
             scrub_bar(&mut c, 2, 27, W - 4, progress, false);
             if let (Some(p), Some(d)) = (&pos, &dur) {

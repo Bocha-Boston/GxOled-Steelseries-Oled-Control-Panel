@@ -588,8 +588,13 @@ impl Ui {
     }
 
     pub fn key_down(&mut self, key: Key) {
-        if key == Key::Enter && self.model.page == model::Page::Widgets && self.model.checked.contains(&ids::WIDGET_CALC_ON) {
-            // While the calculator runs, Enter is its "=" (not a click on the focused button).
+        if key == Key::Enter
+            && self.model.page == model::Page::Widgets
+            && self.model.checked.contains(&ids::WIDGET_CALC_ON)
+            && self.focus.is_none_or(|id| ids::calc_key(id).is_some())
+        {
+            // While the calculator runs, Enter is its "=" — unless another control has the focus (the Stop button,
+            // a chip, the sidebar): then Enter presses that control, as everywhere else.
             self.events.push(UiEvent::CalcKey('='));
             return;
         }

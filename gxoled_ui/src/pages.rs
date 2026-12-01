@@ -1142,7 +1142,7 @@ fn widgets(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let running = c.checked(ids::WIDGET_MONITOR_ON);
     let desc = c.t(
         "CPU, GPU and memory load and temperatures, and the frame rate of the running game. GxOled measures the load itself; temperatures and FPS come from a sensor app you run: HWiNFO, AIDA64, LibreHardwareMonitor or RivaTuner Statistics Server. A value nobody provides shows as --.",
-        "CPU, GPU ve bellek yükü ile sıcaklıklar ve çalışan oyunun kare hızı. Yükü GxOled kendisi ölçer; sıcaklık ve FPS çalıştırdığınız bir sensör uygulamasından gelir: HWiNFO, AIDA64, LibreHardwareMonitor veya RivaTuner Statistics Server. Kimsenin vermediği değer -- görünür.",
+        "CPU, GPU ve bellek yükü ile sıcaklıklar ve çalışan oyunun kare hızı. Yükü GxOled kendisi ölçer; sıcaklık ve FPS çalıştırdığınız bir sensör uygulamasından gelir: HWiNFO, AIDA64, LibreHardwareMonitor veya RivaTuner Statistics Server. Hiçbir uygulamanın vermediği bir değer -- olarak görünür.",
     );
     let desc_h = c.paragraph_height(text_w, desc, 14.0);
     let mstyles = [

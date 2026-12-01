@@ -117,7 +117,9 @@ var builtins = map[string]builtin{
 
 // visualTypes may appear in any animation profile: they draw procedurally, or show local state of this PC (time,
 // load, memory, disk and network counters, GPU load, the frame rate RTSS measures, battery, lock keys, keyboard
-// layout, volume level). None of them reads the screen, records the sound or reaches the network. The types that
+// layout, volume level; volume_meter reads the peak level per channel of what plays, from Windows'
+// IAudioMeterInformation: a number, not the sound). None of them reads the screen, records the sound or reaches the
+// network. The types that
 // do (screen_mirror, audio_visualizer; weather, telegram, spotify, doom and the other upstream network widgets are
 // not even compiled in) are refused.
 var visualTypes = map[string]bool{

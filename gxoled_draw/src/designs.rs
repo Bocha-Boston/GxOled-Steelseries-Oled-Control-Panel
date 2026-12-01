@@ -10,7 +10,10 @@
 //!
 //! Fonts: the original uses DS-Digital, Verdana Bold and Munro Small. Those files cannot be shipped with GxOled,
 //! so the same sizes are drawn with look-alikes under free licences: seven-segment digits drawn by `faces::Seg`,
-//! DSEG14 for the small segment text, DejaVu Sans Bold for Verdana and Tiny5 for Munro (see `faces.rs`).
+//! DSEG14 for the small segment text, DejaVu Sans Bold at Verdana's pixel sizes (11 and 9 px: 8 and 7 px capitals)
+//! and Tiny5 for Munro (see `faces.rs`). The text positions are chosen so that the ink lands on the rows of the
+//! original's preview (checked against OLED_Customizer's `preview_sheet.png`); widths differ by a pixel or two
+//! where DejaVu's letters are narrower or wider than Verdana's.
 
 use crate::faces::{Align, PIX5, SANS9, SANS11, SEG_BIG, SEG_HUGE, SEG_MED, SEG14};
 use crate::gfx::{Canvas, Clip};
@@ -94,7 +97,9 @@ pub fn height(design: Design) -> usize {
     match design {
         Design::CleanDigital => 33,
         Design::BigBold => 15,
-        Design::SplitTech | Design::RightCalendar => 34,
+        Design::SplitTech => 34,
+        // From row 2: the accents of the top-left text (Turkish ÖÖ, ŞUB, NİS) sit above the card.
+        Design::RightCalendar => 35,
         Design::ModernAnalog | Design::ModernSquare => 35,
         Design::MinimalPill => 64,
     }
@@ -118,7 +123,13 @@ pub fn render(
     let mon = month_abbrev(now.month(), turkish);
     let top = match design {
         Design::CleanDigital => {
-            SEG_BIG.draw(&mut c, 64, 4, &t.hh_mm_ss, Align::Center, true);
+            let left = SEG_BIG.draw(&mut c, 64, 4, &t.hh_mm_ss, Align::Center, true);
+            if let Some(ap) = t.am_pm {
+                // The original shows AM / PM only without seconds (Munro at y 14, right of the time); GxOled always
+                // shows the seconds, so it goes there anyway: in 12-hour mode the time is ambiguous without it.
+                let right = left + SEG_BIG.width(&t.hh_mm_ss);
+                PIX5.draw(&mut c, (right + 3).min(W - 1 - PIX5.width(ap)), 14, ap, Align::Left, true);
+            }
             // Hairline rule with 2 px end caps.
             c.hline(12, 115, 23, true);
             c.fill_rect(10, 22, 2, 3, true);
@@ -161,7 +172,7 @@ pub fn render(
             SANS9.draw(&mut c, 3, 4, &top_left, Align::Left, true);
             c.hline(3, 87, 14, true);
             SEG_BIG.draw(&mut c, 45, 20, &t.hh_mm_ss, Align::Center, true);
-            3
+            2
         }
         Design::ModernAnalog | Design::ModernSquare => {
             dial(&mut c, 22, 20, 17, design == Design::ModernSquare, &now);
@@ -182,11 +193,11 @@ pub fn render(
 fn calendar_card(c: &mut Bitmap, x: i32, day: &str, dom: u32, month: Option<&str>) {
     c.rounded_rect(x, 3, 34, 34, true);
     c.fill_rect(x + 1, 4, 32, 10, true);
-    SANS9.draw(c, x + 17, 6, day, Align::Center, false);
+    SANS9.draw(c, x + 17, 5, day, Align::Center, false);
     let dom = format!("{dom:02}");
     match month {
         None => {
-            SANS11.draw(c, x + 17, 21, &dom, Align::Center, true);
+            SANS11.draw(c, x + 17, 22, &dom, Align::Center, true);
         }
         Some(mon) => {
             SANS11.draw(c, x + 17, 18, &dom, Align::Center, true);
@@ -258,8 +269,9 @@ pub fn scrolling_text(
     let offset = if text_w <= w {
         if centre { (w - text_w) / 2 } else { 0 }
     } else {
-        const PAUSE_MS: u64 = 1500;
-        const PX_PER_S: u64 = 20;
+        // As OLED_Customizer: one pixel per 100 ms tick, 20 ticks of pause at each end.
+        const PAUSE_MS: u64 = 2000;
+        const PX_PER_S: u64 = 10;
         let overflow = (text_w - w + 2) as u64;
         let travel_ms = overflow * 1000 / PX_PER_S;
         let cycle = 2 * PAUSE_MS + travel_ms;
@@ -432,5 +444,17 @@ mod tests {
         scrolling_text(&mut d, &PIX5, 0, 1, 60, "M83", true, 9000);
         assert_eq!(c, d);
         assert!(lit(&huge_time(&at(19, 2, 0))) > 100);
+    }
+
+    #[test]
+    fn the_accents_of_the_top_line_are_not_cut_off() {
+        // Right Calendar, Turkish, 12-hour, August: "AĞU 2026 ÖS" — the breve and the dots are above the capitals.
+        let aug = Local.with_ymd_and_hms(2026, 8, 19, 15, 4, 5).single().unwrap();
+        let b = render(Design::RightCalendar, aug, true, true, None);
+        assert_eq!(b.h, height(Design::RightCalendar));
+        let lit_in_row = |y: i32| (0..90).any(|x| b.get(x, y));
+        assert!(lit_in_row(0), "accents in the first row of the block:\n{}", ascii(&b));
+        let english = render(Design::RightCalendar, aug, true, false, None);
+        assert!(!(0..90).any(|x| english.get(x, 0)), "no accents in English");
     }
 }

@@ -24,7 +24,7 @@ versions are pinned in `Cargo.lock`.
 | **gopsutil** v4 — © 2014 WAKAYAMA Shirou and the gopsutil authors | CPU, memory and network counters of the SteelClock system widgets in the helper (v0.8.0; the Windows disk counters are GxOled's own code, gopsutil's `disk` package is not linked). Its `internal/common/binary.go` is copied from Go's `encoding/binary` (BSD-3-Clause, Appendix C). | BSD-3-Clause | Appendix E |
 | **wmi** (github.com/yusufpapurcu/wmi) — © 2013 Stack Exchange | WMI queries of the SteelClock GPU widget in the helper (v0.8.0) | MIT | Appendix E |
 | **steelclock-go** widgets (Matrix Rain, Hyperspace, Star Wars Intro, Game of Life, Hacker Code, Audio Visualizer, Screen Mirror; since v0.8.0 also Clock, CPU, Memory, Disk, Network, GPU, FPS, Battery, Keyboard, Keyboard Layout, Volume, Volume Meter and SteelClock's 128 × 64 profiles of them) and their shared drawing / font code — © pozitronik and contributors | The animation, visualizer, screen-mirror and system widgets of the helper | GPL-3.0 | repository `LICENSE` |
-| **DejaVu Sans Bold** — © 2003 Bitstream, Inc. (Bitstream Vera); DejaVu changes are in the public domain (DejaVu 2.37) | Glyph pictures at 8 and 10 px in `gxoled_draw/src/faces_data.rs` (the bold text of the v0.8.0 clock, media and monitor designs). That part of the file stays under the Bitstream Vera licence; it is not a font file and does not carry the names "Bitstream" or "Vera". | Bitstream Vera licence | Appendix F |
+| **DejaVu Sans Bold** — © 2003 Bitstream, Inc. (Bitstream Vera); glyphs imported from Arev © 2006 Tavmjong Bah; DejaVu changes are in the public domain (DejaVu 2.37) | Glyph pictures at 9 and 11 px in `gxoled_draw/src/faces_data.rs` (the bold text of the v0.8.0 clock, media and monitor designs). That part of the file stays under the Bitstream Vera and Arev licences; it is not a font file and carries none of the names "Bitstream", "Vera", "Tavmjong Bah" or "Arev". | Bitstream Vera licence, Arev licence | Appendix F |
 | **Tiny5** — © 2022-2024 The Tiny5 Project Authors (<https://github.com/Gissio/font_tiny5>) | Glyph pictures at 8 px in `gxoled_draw/src/faces_data.rs` (the small pixel text of the v0.8.0 designs). That part of the file stays under the OFL. | SIL Open Font License 1.1 | Appendix A |
 | **DSEG14 Classic** — © 2017 keshikan (<https://www.keshikan.net>), Reserved Font Name "DSEG" | Glyph pictures at 10 px in `gxoled_draw/src/faces_data.rs` (the small LCD-segment dates of the v0.8.0 clock designs), spaced proportionally. That part of the file stays under the OFL; it is not called "DSEG". | SIL Open Font License 1.1 | Appendix A |
 | **OLED_Customizer** — © 2024-2025 0z-zy (<https://github.com/0z-zy/OLED_Customizer>) | The v0.8.0 clock styles (Clean Digital, Big Bold, Split Tech, Right Calendar, Modern Analog, Minimal Pill), media styles (Modern Card, Compact Bar, Centered Studio, Ultra Minimal), system monitor screens (3 columns, meter bars, compact split), the calculator (its keys and parser) and the 12 × 12 / 16 × 16 / 18 × 18 pixel icons were recreated from its Rust code in `gxoled_draw` (`designs.rs`, `media.rs`, `monitor.rs`, `calc.rs`) | MIT | Appendix G |
@@ -414,7 +414,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## Appendix F — Bitstream Vera licence (DejaVu Sans Bold)
+## Appendix F — Bitstream Vera and Arev licences (DejaVu Sans Bold)
 
 ```
 Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is
@@ -461,6 +461,56 @@ Foundation, and Bitstream Inc., shall not be used in advertising or
 otherwise to promote the sale, use or other dealings in this Font Software
 without prior written authorization from the Gnome Foundation or Bitstream
 Inc., respectively.
+```
+
+```
+Arev Fonts Copyright
+------------------------------
+
+Copyright (c) 2006 by Tavmjong Bah. All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the fonts accompanying this license ("Fonts") and
+associated documentation files (the "Font Software"), to reproduce
+and distribute the modifications to the Bitstream Vera Font Software,
+including without limitation the rights to use, copy, merge, publish,
+distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright and trademark notices and this permission notice
+shall be included in all copies of one or more of the Font Software
+typefaces.
+
+The Font Software may be modified, altered, or added to, and in
+particular the designs of glyphs or characters in the Fonts may be
+modified and additional glyphs or characters may be added to the
+Fonts, only if the fonts are renamed to names not containing either
+the words "Tavmjong Bah" or the word "Arev".
+
+This License becomes null and void to the extent applicable to Fonts
+or Font Software that has been modified and is distributed under the 
+"Tavmjong Bah Arev" names.
+
+The Font Software may be sold as part of a larger software package but
+no copy of one or more of the Font Software typefaces may be sold by
+itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL
+TAVMJONG BAH BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Except as contained in this notice, the name of Tavmjong Bah shall not
+be used in advertising or otherwise to promote the sale, use or other
+dealings in this Font Software without prior written authorization
+from Tavmjong Bah. For further information, contact: tavmjong @ free
+. fr.
 ```
 
 ## Appendix G — OLED_Customizer (MIT)

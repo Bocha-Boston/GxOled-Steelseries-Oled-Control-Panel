@@ -743,3 +743,29 @@ fn releasing_the_buffers_frees_the_frame_and_the_next_frame_is_identical() {
     let after = ui.frame().unwrap().rgba.to_vec();
     assert_eq!(before, after, "the page looks the same after it was rendered again");
 }
+
+#[test]
+fn enter_is_the_calculators_equals_only_when_no_other_control_has_the_focus() {
+    let mut ui = ui(Page::Widgets, W, H, 1.0);
+    ui.model.checked.push(ids::WIDGET_CALC_ON);
+    ui.invalidate();
+    ui.frame().expect("frame");
+    ui.take_events();
+    // Nothing focused: Enter is "=", typed keys go to the calculator.
+    ui.key_down(Key::Enter);
+    assert!(ui.take_events().contains(&UiEvent::CalcKey('=')));
+    assert!(ui.char_typed('7'));
+    assert_eq!(ui.take_events(), vec![UiEvent::CalcKey('7')]);
+    // Tab to a control that is not a calculator key: Enter presses that control instead.
+    for _ in 0..200 {
+        ui.key_down(Key::Tab { shift: false });
+        if ui.focused().is_some_and(|id| ids::calc_key(id).is_none()) {
+            break;
+        }
+    }
+    let focused = ui.focused().expect("a focused control");
+    assert!(ids::calc_key(focused).is_none());
+    ui.take_events();
+    ui.key_down(Key::Enter);
+    assert!(!ui.take_events().contains(&UiEvent::CalcKey('=')), "Enter on {focused} is not '='");
+}

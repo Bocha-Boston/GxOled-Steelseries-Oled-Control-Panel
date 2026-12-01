@@ -75,6 +75,17 @@ impl Calculator {
     }
 
     pub fn press(&mut self, key: Key) {
+        // Input that would make a line longer than these is ignored (a held key cannot grow it without bound).
+        const MAX_EXPR: usize = 256;
+        const MAX_ENTRY: usize = 64;
+        let before = self.clone();
+        self.press_unbounded(key);
+        if self.expr.len() > MAX_EXPR || self.history.len() > MAX_EXPR + MAX_ENTRY || self.current.len() > MAX_ENTRY {
+            *self = before;
+        }
+    }
+
+    fn press_unbounded(&mut self, key: Key) {
         match key {
             Key::Digit(d) => self.append_digit(d),
             Key::Op(op) => self.apply_op(op),
@@ -525,5 +536,19 @@ mod tests {
         assert_ne!(point, comma);
         let err = typed("1/0=").render(false);
         assert!(err.data.iter().filter(|p| *p).count() > 40);
+    }
+
+    #[test]
+    fn a_held_key_cannot_grow_the_expression_without_bound() {
+        let mut c = Calculator::new();
+        for _ in 0..10_000 {
+            c.press(Key::Open);
+            c.press(Key::Digit(1));
+            c.press(Key::Op('+'));
+        }
+        assert!(c.top_line().len() <= 256, "{}", c.top_line().len());
+        let _ = c.render(false);
+        c.press(Key::Clear);
+        assert_eq!(c, Calculator::new());
     }
 }
