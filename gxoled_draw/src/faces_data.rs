@@ -8,9 +8,9 @@
 //   tiny5-greek-400-normal.woff  1e4ac71ddb59a9adc057ef4f7680e2e51cd1f4dd76c949f4af26801cbc32154b
 //   tiny5-cyrillic-400-normal.woff  950838897f27409a7801fe519d4c6cab37a387af2b9b2bb57aea60ae4d0b8f58
 //
-// DejaVu Sans Bold: Bitstream Vera licence / public domain. Tiny5 (Stefan Schmidt) and DSEG14 Classic
+// DejaVu Sans Bold: Bitstream Vera licence / public domain. Tiny5 (The Tiny5 Project Authors) and DSEG14 Classic
 // (keshikan, Reserved Font Name "DSEG"): SIL Open Font License 1.1. These tables are pictures of the
-// glyphs at one size, not fonts; the licence texts are in THIRD_PARTY_NOTICES.md.
+// glyphs at one size, not font files; they stay under their fonts' licences (texts in THIRD_PARTY_NOTICES.md).
 #![allow(clippy::unreadable_literal)]
 use crate::faces::{Face, Glyph};
 

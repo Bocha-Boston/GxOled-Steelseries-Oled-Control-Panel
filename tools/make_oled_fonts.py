@@ -10,7 +10,7 @@ Sources (all under licences that allow this use in a GPL-3.0 program; see THIRD_
   face    font file                                   size  licence
   SANS11  DejaVu Sans Bold (DejaVuSans-Bold.ttf)      10    Bitstream Vera licence + public domain (DejaVu)
   SANS9   DejaVu Sans Bold (DejaVuSans-Bold.ttf)       8    "
-  PIX5    Tiny5 by Stefan Schmidt (@fontsource/tiny5)  8    SIL OFL 1.1
+  PIX5    Tiny5, The Tiny5 Project Authors (Gissio) 8    SIL OFL 1.1 (@fontsource/tiny5)
   SEG14   DSEG14 Classic Regular by keshikan (dseg)   10    SIL OFL 1.1 (Reserved Font Name "DSEG")
 
 DejaVu 2.37 comes with Debian's fonts-dejavu-core; Tiny5 is the WOFF of the npm package @fontsource/tiny5 5.3.0
@@ -130,9 +130,9 @@ def main(argv):
         out.append(f"//   {os.path.basename(path)}  {sha256(path)}")
     out += [
         "//",
-        "// DejaVu Sans Bold: Bitstream Vera licence / public domain. Tiny5 (Stefan Schmidt) and DSEG14 Classic",
+        "// DejaVu Sans Bold: Bitstream Vera licence / public domain. Tiny5 (The Tiny5 Project Authors) and DSEG14 Classic",
         "// (keshikan, Reserved Font Name \"DSEG\"): SIL Open Font License 1.1. These tables are pictures of the",
-        "// glyphs at one size, not fonts; the licence texts are in THIRD_PARTY_NOTICES.md.",
+        "// glyphs at one size, not font files; they stay under their fonts' licences (texts in THIRD_PARTY_NOTICES.md).",
         "#![allow(clippy::unreadable_literal)]",
         "use crate::faces::{Face, Glyph};",
         "",
