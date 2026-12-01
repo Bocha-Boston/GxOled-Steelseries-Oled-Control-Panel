@@ -297,80 +297,23 @@ static UI_FONT: OnceLock<usize> = OnceLock::new();
 struct Editor { hwnd:usize, edit:usize, animation:super::GoAnimation,
     target:std::path::PathBuf, title:String, controls:Vec<(u32,usize)> }
 static EDITOR: OnceLock<Mutex<Editor>> = OnceLock::new();
-const PROFILE_MATRIX: &str=include_str!("../../go_animations/cmd/renderer/profiles/matrix.json");
-const PROFILE_HYPERSPACE: &str=include_str!("../../go_animations/cmd/renderer/profiles/hyperspace.json");
-const PROFILE_STARWARS: &str=include_str!("../../go_animations/cmd/renderer/profiles/starwars_intro.json");
-const PROFILE_LIFE: &str=include_str!("../../go_animations/cmd/renderer/profiles/game_of_life.json");
-const PROFILE_HACKER: &str=include_str!("../../go_animations/cmd/renderer/profiles/hacker_code.json");
-fn profile_name(a:super::GoAnimation)->&'static str {match a {
-    super::GoAnimation::Matrix=>"matrix", super::GoAnimation::Hyperspace=>"hyperspace",
-    super::GoAnimation::StarWars=>"starwars",super::GoAnimation::GameOfLife=>"life",
-    super::GoAnimation::HackerCode=>"hacker"
-}}
-pub(super) fn profile_default(a:super::GoAnimation)->&'static str {match a {
-    super::GoAnimation::Matrix=>PROFILE_MATRIX, super::GoAnimation::Hyperspace=>PROFILE_HYPERSPACE,
-    super::GoAnimation::StarWars=>PROFILE_STARWARS, super::GoAnimation::GameOfLife=>PROFILE_LIFE,
-    super::GoAnimation::HackerCode=>PROFILE_HACKER
-}}
+// Profile rules, built-in texts and names live in `profiles.rs` (shared with the modern window).
+fn profile_name(a:super::GoAnimation)->&'static str { a.arg() }
+pub(super) fn profile_default(a:super::GoAnimation)->&'static str { crate::profiles::default_text(a) }
 fn profile_path(a:super::GoAnimation)->Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base|base.config_dir().join("GxOled").join("profiles").join(format!("{}.json",profile_name(a))))
 }
 
-
-
 pub(super) fn custom_directory()->Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base|base.config_dir().join("GxOled").join("profiles").join("custom"))
 }
-/// Widget types an animation profile may use. The first widget decides which animation the profile belongs to.
-/// Types that read the screen or the sound (screen_mirror, audio_visualizer) are not accepted here: they run only
-/// from the Widgets and Media pages. The Go helper checks the same rules again.
-fn animation_kind_of_type(ty:&str)->Option<GoAnimation> {
-    match ty {"matrix"=>Some(GoAnimation::Matrix),"hyperspace"=>Some(GoAnimation::Hyperspace),
-        "starwars_intro"=>Some(GoAnimation::StarWars),"game_of_life"=>Some(GoAnimation::GameOfLife),
-        "hacker_code"=>Some(GoAnimation::HackerCode),_=>None}
-}
-fn profile_kind_for_json(value:&serde_json::Value)->Option<GoAnimation> {
-    let ty=value.get("widgets")?.as_array()?.first()?.get("type")?.as_str()?;
-    animation_kind_of_type(ty)
-}
-/// Most widgets one profile may layer (the Go helper's limit).
-const MAX_PROFILE_WIDGETS: usize = 8;
-pub(super) fn valid_profile_text(text:&str)->Result<GoAnimation,String> {
-    if text.len()>65_536 {return Err("Profile exceeds 64 KiB".into());}
-    let value:serde_json::Value=serde_json::from_str(text).map_err(|e|format!("Invalid JSON: {e}"))?;
-    let kind=profile_kind_for_json(&value).ok_or("Unsupported animation widget")?;
-    let widgets=value["widgets"].as_array().map(|v|v.as_slice()).unwrap_or(&[]);
-    if value["display"]["width"]!=128 || value["display"]["height"]!=64 ||
-        widgets.is_empty() || widgets.len()>MAX_PROFILE_WIDGETS ||
-        !(10..=1000).contains(&value["refresh_rate_ms"].as_u64().unwrap_or(0)) {
-        return Err("A 128x64 profile with 1 to 8 widgets and refresh_rate_ms 10–1000 is needed".into());
-    }
-    if let Some(bad)=widgets.iter().filter_map(|w|w["type"].as_str()).find(|ty|animation_kind_of_type(ty).is_none()) {
-        return Err(format!("Widget type '{bad}' cannot be used in an animation profile"));
-    }
-    if widgets.iter().any(|w|w["type"].as_str().is_none()) {
-        return Err("Every widget needs a type".into());
-    }
-    // A font is a name (internal or a Windows font), never a path: a UNC path would make Windows contact another
-    // computer. The Go helper refuses the same.
-    if let Some(font)=widgets.iter().filter_map(|w|w["text"]["font"].as_str()).find(|f|!plain_font_name(f)) {
-        return Err(format!("Font '{font}' must be a font name, not a path"));
-    }
-    Ok(kind)
-}
-/// Letters, digits, space, '-', '_' and '.', at most 64 characters, no "..": the font names the Go helper accepts.
-pub(super) fn plain_font_name(name:&str)->bool {
-    !name.is_empty() && name.len()<=64 && !name.contains("..")
-        && name.chars().all(|c|c.is_ascii_alphanumeric() || " -_.".contains(c))
-}
+pub(super) fn valid_profile_text(text:&str)->Result<GoAnimation,String> { crate::profiles::validate(text) }
 pub(super) fn profile_entries()->Vec<ProfileEntry>{
-    let mut entries=vec![
-        ProfileEntry{label:"Matrix Rain — Default".into(),animation:GoAnimation::Matrix,custom:None},
-        ProfileEntry{label:"Hyperspace — Default".into(),animation:GoAnimation::Hyperspace,custom:None},
-        ProfileEntry{label:"Star Wars Intro — Default".into(),animation:GoAnimation::StarWars,custom:None},
-        ProfileEntry{label:"Game of Life — Default".into(),animation:GoAnimation::GameOfLife,custom:None},
-        ProfileEntry{label:"Hacker Code — Default".into(),animation:GoAnimation::HackerCode,custom:None},
-    ];
+    let tr = LANG.load(Ordering::Relaxed)==1;
+    let mut entries:Vec<ProfileEntry>=GoAnimation::BUILTIN.iter().map(|a|{
+        let (en, trn) = a.names();
+        ProfileEntry{label:format!("{} — {}", if tr {trn} else {en}, if tr {"Hazır"} else {"Default"}),animation:*a,custom:None}
+    }).collect();
     if let Some(dir)=custom_directory(){if let Ok(paths)=std::fs::read_dir(dir){
         for item in paths.flatten() {
             let path=item.path();
@@ -379,7 +322,9 @@ pub(super) fn profile_entries()->Vec<ProfileEntry>{
             if name.len()>120 || !name.bytes().all(|c|c.is_ascii_alphanumeric() || b"._-".contains(&c)) || name.contains("..") {continue;}
             if let Ok(text)=std::fs::read_to_string(&path) {
                 if let Ok(kind)=valid_profile_text(&text) {
-                    entries.push(ProfileEntry{label:format!("{} — {}",name,profile_name(kind)), animation:kind, custom:Some(name)});
+                    // The profile's own name (config_name), else its file name.
+                    let shown=crate::profiles::name_of(&text).unwrap_or_else(||name.trim_end_matches(".json").to_owned());
+                    entries.push(ProfileEntry{label:shown, animation:kind, custom:Some(name)});
                 }
             }
         }
@@ -396,11 +341,12 @@ pub(super) fn selected_profile_path(entry:&ProfileEntry)->Option<std::path::Path
     if let Some(name)=&entry.custom {custom_directory().map(|p|p.join(name))}
     else {profile_path(entry.animation)}
 }
-pub(super) fn unique_profile_name(kind:GoAnimation)->Option<(String,std::path::PathBuf)> {
+/// A free file name in the custom folder (the name the user sees is the profile's config_name).
+pub(super) fn unique_profile_name()->Option<(String,std::path::PathBuf)> {
     let dir=custom_directory()?;
     std::fs::create_dir_all(&dir).ok()?;
     for n in 1..1_000_000u32 {
-        let name=format!("{}-{:03}.json",profile_name(kind),n);
+        let name=format!("profile-{:03}.json",n);
         let path=dir.join(&name);
         if !path.exists(){return Some((name,path));}
     }
@@ -420,33 +366,43 @@ fn refresh_profile_list(selected:Option<String>){
     }
     unsafe {SendMessageW(list,LB_SETCURSEL,idx,0);}
 }
-pub(super) fn create_profile_from_text(text:&str)->Result<(GoAnimation,String),String>{
-    let kind=valid_profile_text(text)?;
-    let (name,path)=unique_profile_name(kind).ok_or("Unable to allocate profile filename")?;
-    std::fs::write(&path,pretty_json(text)).map_err(|e|e.to_string())?;
-    Ok((kind,name))
+/// Import a profile (lenient: widgets GxOled does not run are left out). Returns the animation, the file name and
+/// what was left out or changed.
+pub(super) fn create_profile_from_text(text:&str, fallback_name:&str)->Result<(GoAnimation,String,Vec<String>),String>{
+    let (clean, notes)=crate::profiles::sanitize_import(text, fallback_name)?;
+    let kind=valid_profile_text(&clean)?;
+    let (name,path)=unique_profile_name().ok_or("Unable to allocate profile filename")?;
+    std::fs::write(&path,&clean).map_err(|e|e.to_string())?;
+    Ok((kind,name,notes))
+}
+/// The file stem, as the name of an imported profile that has none.
+pub(super) fn stem_of(path:&std::path::Path)->String {
+    path.file_stem().and_then(|s|s.to_str()).unwrap_or("Imported").to_owned()
 }
 fn profile_import(){
     let Some(path)=rfd::FileDialog::new().add_filter("JSON profile", &["json"]).pick_file() else{return};
-    match std::fs::read_to_string(&path).map_err(|e|e.to_string()).and_then(|t|create_profile_from_text(&t)) {
-        Ok((_,name))=>refresh_profile_list(Some(name)),
+    match std::fs::read_to_string(&path).map_err(|e|e.to_string()).and_then(|t|create_profile_from_text(&t,&stem_of(&path))) {
+        Ok((_,name,notes))=>{
+            refresh_profile_list(Some(name));
+            if !notes.is_empty() {profile_info("Import",&notes.join("\n"));}
+        }
         Err(err)=>profile_error("Import failed",&err),
     }
 }
 fn profile_new_blank(){
     // Allocate a proposed filename only: do not create an invalid JSON file
     // in the profiles directory until the user saves a valid 128×64 profile.
-    let Some(entry)=chosen_profile() else {return;};
-    let Some((name,target))=unique_profile_name(entry.animation) else {
+    // Always a clean profile named "New Profile", whatever is selected in the list.
+    let Some((name,target))=unique_profile_name() else {
         profile_error("New Profile","Unable to allocate a custom profile filename");
         return;
     };
     let fresh=ProfileEntry{
-        label:format!("{} — New Profile",name),
-        animation:entry.animation,
+        label:crate::profiles::NEW_PROFILE_NAME.to_owned(),
+        animation:GoAnimation::Custom,
         custom:Some(name),
     };
-    open_profile_editor_with(fresh,target,"{\n\n}".to_owned());
+    open_profile_editor_with(fresh,target,crate::profiles::NEW_PROFILE.to_owned());
 }
 fn profile_delete(){
     let Some(entry)=chosen_profile() else{return};
@@ -1361,7 +1317,9 @@ pub fn sync(config:&Config){
         other=>340+ConfigClockStyle::ALL[5..].iter().position(|s|*s==other).unwrap_or(0) as u32};
     let anim_id=match config.go_animation{None=>330,Some(GoAnimation::Matrix)=>331,
         Some(GoAnimation::Hyperspace)=>332,Some(GoAnimation::StarWars)=>333,
-        Some(GoAnimation::GameOfLife)=>334,Some(GoAnimation::HackerCode)=>335};
+        Some(GoAnimation::GameOfLife)=>334,Some(GoAnimation::HackerCode)=>335,
+        // v0.8.0 animations have no radio of their own in the classic window (they are in the profile list).
+        Some(_)=>0};
     let time_id=match config.time_mode{ConfigTimeMode::Off=>320,ConfigTimeMode::H24=>321,ConfigTimeMode::H12=>322};
     let shift_id=match config.oled_shift {ConfigShiftMode::Off=>620,ConfigShiftMode::Low=>621,ConfigShiftMode::High=>622};
     let burn_id=match config.clock_burn_in_mode(){ClockBurnInMode::Off=>625,ClockBurnInMode::Wide=>626,ClockBurnInMode::NoOverlap=>627};
@@ -1459,6 +1417,10 @@ pub(super) fn profile_error(title:&str,message:&str){
     let name=wide(title);let content=wide(message);
     unsafe {MessageBoxW(ptr::null_mut(),content.as_ptr(),name.as_ptr(),0x10);}
 }
+pub(super) fn profile_info(title:&str,message:&str){
+    let name=wide(title);let content=wide(message);
+    unsafe {MessageBoxW(ptr::null_mut(),content.as_ptr(),name.as_ptr(),0x40);}
+}
 
 fn editor_content(ed:&Editor)->Result<String,String> {
     let len=unsafe{GetWindowTextLengthW(ed.edit as Handle)};
@@ -1481,10 +1443,15 @@ fn apply_profile_edit(reset: bool) {
         Ok(kind) => kind,
         Err(err) => {profile_error("Invalid profile", &err); return;}
     };
-    if kind != animation {
-        profile_error("Invalid profile", "This editor's widget type cannot be changed. Import a new preset instead.");
-        return;
-    }
+    // A built-in whose first widget changed becomes a profile of the user's (the built-in stays as it is).
+    let in_custom = custom_directory().is_some_and(|d| target.starts_with(d));
+    let (animation, target) = if !in_custom && !reset && kind != animation {
+        match unique_profile_name() {
+            Some((_, path)) => (kind, path),
+            None => {profile_error("GxOled", "Unable to allocate a custom profile filename"); return;}
+        }
+    } else { (if in_custom { kind } else { animation }, target) };
+    if let Ok(mut ed) = lock.lock() { ed.target = target.clone(); ed.animation = animation; }
     if reset && custom_directory().is_some_and(|d| target.starts_with(d)) {
         if let Err(err) = std::fs::write(&target, &content) {
             profile_error("GxOled", &err.to_string()); return;
@@ -1531,14 +1498,10 @@ fn editor_format() {
 fn editor_import() {
     let Some(path)=rfd::FileDialog::new().add_filter("Animation JSON", &["json"]).pick_file() else {return;};
     let content=match std::fs::read_to_string(path){Ok(t)=>t,Err(err)=>{profile_error("Import",&err.to_string());return;}};
-    let kind=match valid_profile_text(&content){Ok(k)=>k,Err(err)=>{profile_error("Import",&err);return;}};
-    let handles=EDITOR.get().and_then(|state|state.lock().ok().map(|ed|(ed.animation,ed.edit)));
-    if let Some((animation, edit))=handles {
-        if kind != animation {
-            profile_error("Import", "This JSON contains a different animation. Use 'Import' on the Animations page instead.");
-            return;
-        }
-        let text=win_edit_text(&pretty_json(&content));
+    let content=match crate::profiles::sanitize_import(&content,"Imported"){Ok((t,_))=>t,Err(err)=>{profile_error("Import",&err);return;}};
+    let handles=EDITOR.get().and_then(|state|state.lock().ok().map(|ed|ed.edit));
+    if let Some(edit)=handles {
+        let text=win_edit_text(&content);
         unsafe{SetWindowTextW(edit as Handle,text.as_ptr());}
     }
 }
@@ -1652,9 +1615,9 @@ mod profile_validation_tests {
     use crate::GoAnimation;
 
     #[test]
-    fn every_built_in_profile_is_valid_for_its_animation() {
-        for a in [GoAnimation::Matrix, GoAnimation::Hyperspace, GoAnimation::StarWars, GoAnimation::GameOfLife, GoAnimation::HackerCode] {
-            assert_eq!(valid_profile_text(profile_default(a)), Ok(a));
+    fn every_built_in_profile_is_valid() {
+        for a in GoAnimation::BUILTIN {
+            assert!(valid_profile_text(profile_default(a)).is_ok(), "{a:?}");
         }
     }
 

@@ -468,8 +468,8 @@ fn animations(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let note2 = c.t("Custom profiles folder:", "Özel profil klasörü:");
     let folder = "%APPDATA%\\GxOled\\profiles\\custom";
     let note3 = c.t(
-        "New Profile opens an empty JSON. Use Reset in the editor for a starter template.",
-        "Yeni Profil boş bir JSON ile açılır. Başlangıç şablonu için düzenleyicide Sıfırla'yı kullanın.",
+        "New opens a clean profile named \"New Profile\"; give it any name in the editor. SteelClock profiles of any screen size can be imported: clock, CPU, memory, disk, network, GPU, FPS (RTSS), battery, keyboard and volume widgets work, up to 8 layered. Widgets that need the internet or read other programs (weather, Telegram, Spotify …) are left out with a note. Lottie (.json) animations are a different format: export them as a GIF and use GIF Studio.",
+        "Yeni, \"New Profile\" adlı temiz bir profil açar; düzenleyicide istediğiniz adı verin. Her ekran boyutundaki SteelClock profilleri içe aktarılabilir: saat, CPU, bellek, disk, ağ, GPU, FPS (RTSS), pil, klavye ve ses eklentileri çalışır, üst üste en çok 8 tane. İnternet isteyen veya başka programları okuyan eklentiler (hava durumu, Telegram, Spotify …) bir notla çıkarılır. Lottie (.json) animasyonları farklı bir biçimdir: GIF olarak dışa aktarıp GIF Studio'da kullanın.",
     );
     let text_w = l.lw - 48.0;
     let notes_h = c.paragraph_height(text_w, note1, 13.5) + 8.0 + c.paragraph_height(text_w, note2, 13.5) + c.paragraph_height(text_w, folder, 13.5) + 8.0 + c.paragraph_height(text_w, note3, 13.5);

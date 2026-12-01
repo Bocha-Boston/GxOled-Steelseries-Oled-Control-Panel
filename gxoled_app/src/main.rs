@@ -21,6 +21,8 @@ mod webcam;
 mod sources;
 // v0.8.0: System Monitor (sensor readings) and Calculator widgets, drawn by GxOled.
 mod hwmon;
+// v0.8.0: animation profile rules, names and built-in texts.
+mod profiles;
 #[cfg(target_os = "windows")]
 mod native;
 #[cfg(target_os = "windows")]
@@ -239,15 +241,127 @@ fn display_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// The animations of the embedded Go helper: the SteelClock effects, GxOled's own effects (v0.8.0), SteelClock's
+/// published 128x64 profiles and GxOled combinations of the widgets (v0.8.0), and `Custom` for any profile the user
+/// made or imported.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-enum GoAnimation { Matrix, Hyperspace, StarWars, GameOfLife, HackerCode }
+enum GoAnimation {
+    Matrix,
+    Hyperspace,
+    StarWars,
+    GameOfLife,
+    HackerCode,
+    Fire,
+    Snowfall,
+    Pong,
+    Bounce,
+    MatrixClock,
+    FireClock,
+    SegmentClock,
+    AnalogClock,
+    BinaryClock,
+    SystemDashboard,
+    Cpu,
+    Memory,
+    Gpu,
+    Disk,
+    Network,
+    Battery,
+    Keyboard,
+    Volume,
+    VolumeMeter,
+    /// A profile file of the user's (any first widget the helper allows).
+    Custom,
+}
 impl GoAnimation {
-    #[cfg(target_os = "windows")]
+    /// Every built-in, in the order of the Animations list.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    const BUILTIN: [GoAnimation; 24] = [
+        Self::Matrix,
+        Self::Hyperspace,
+        Self::StarWars,
+        Self::GameOfLife,
+        Self::HackerCode,
+        Self::Fire,
+        Self::Snowfall,
+        Self::Pong,
+        Self::Bounce,
+        Self::MatrixClock,
+        Self::FireClock,
+        Self::SegmentClock,
+        Self::AnalogClock,
+        Self::BinaryClock,
+        Self::SystemDashboard,
+        Self::Cpu,
+        Self::Memory,
+        Self::Gpu,
+        Self::Disk,
+        Self::Network,
+        Self::Battery,
+        Self::Keyboard,
+        Self::Volume,
+        Self::VolumeMeter,
+    ];
+    /// The helper's name for it (`--animation`).
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn arg(self) -> &'static str {
         match self {
-            Self::Matrix => "matrix", Self::Hyperspace => "hyperspace",
-            Self::StarWars => "starwars", Self::GameOfLife => "life",
+            Self::Matrix => "matrix",
+            Self::Hyperspace => "hyperspace",
+            Self::StarWars => "starwars",
+            Self::GameOfLife => "life",
             Self::HackerCode => "hacker",
+            Self::Fire => "fire",
+            Self::Snowfall => "snow",
+            Self::Pong => "pong",
+            Self::Bounce => "bounce",
+            Self::MatrixClock => "matrix_clock",
+            Self::FireClock => "fire_clock",
+            Self::SegmentClock => "clock",
+            Self::AnalogClock => "clock_analog",
+            Self::BinaryClock => "clock_binary",
+            Self::SystemDashboard => "dashboard",
+            Self::Cpu => "cpu",
+            Self::Memory => "memory",
+            Self::Gpu => "gpu",
+            Self::Disk => "disk",
+            Self::Network => "network",
+            Self::Battery => "battery",
+            Self::Keyboard => "keyboard",
+            Self::Volume => "volume",
+            Self::VolumeMeter => "volume_meter",
+            Self::Custom => "custom",
+        }
+    }
+    /// (English, Turkish) name.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Matrix => ("Matrix Rain", "Matrix Yağmuru"),
+            Self::Hyperspace => ("Hyperspace", "Hiperuzay"),
+            Self::StarWars => ("Star Wars Intro", "Star Wars Girişi"),
+            Self::GameOfLife => ("Game of Life", "Hayat Oyunu"),
+            Self::HackerCode => ("Hacker Code", "Hacker Kodu"),
+            Self::Fire => ("Fire", "Ateş"),
+            Self::Snowfall => ("Snowfall", "Kar Yağışı"),
+            Self::Pong => ("Pong", "Pong"),
+            Self::Bounce => ("Bounce", "Seken Logo"),
+            Self::MatrixClock => ("Matrix + Clock", "Matrix + Saat"),
+            Self::FireClock => ("Fire + Clock", "Ateş + Saat"),
+            Self::SegmentClock => ("Segment Clock", "Segment Saat"),
+            Self::AnalogClock => ("Analog Clock", "Analog Saat"),
+            Self::BinaryClock => ("Binary Clock", "İkili Saat"),
+            Self::SystemDashboard => ("System Dashboard", "Sistem Paneli"),
+            Self::Cpu => ("CPU Monitor", "CPU İzleyici"),
+            Self::Memory => ("Memory Monitor", "Bellek İzleyici"),
+            Self::Gpu => ("GPU Monitor", "GPU İzleyici"),
+            Self::Disk => ("Disk I/O", "Disk G/Ç"),
+            Self::Network => ("Network Monitor", "Ağ İzleyici"),
+            Self::Battery => ("Battery Monitor", "Pil İzleyici"),
+            Self::Keyboard => ("Keyboard Indicators", "Klavye Göstergeleri"),
+            Self::Volume => ("Volume", "Ses Düzeyi"),
+            Self::VolumeMeter => ("Volume Meter", "Ses Ölçer"),
+            Self::Custom => ("Custom profile", "Özel profil"),
         }
     }
 }
@@ -1857,6 +1971,12 @@ fn main() {
             (c"Star Wars Intro", Some(GoAnimation::StarWars)),
             (c"Game of Life", Some(GoAnimation::GameOfLife)),
             (c"Hacker Code", Some(GoAnimation::HackerCode)),
+            (c"Fire", Some(GoAnimation::Fire)),
+            (c"Snowfall", Some(GoAnimation::Snowfall)),
+            (c"Pong", Some(GoAnimation::Pong)),
+            (c"Bounce", Some(GoAnimation::Bounce)),
+            (c"Matrix + Clock", Some(GoAnimation::MatrixClock)),
+            (c"Fire + Clock", Some(GoAnimation::FireClock)),
         ],
         config.go_animation,
         &menu_tx,
@@ -1988,7 +2108,10 @@ fn main() {
         set(tm_animation_check,"Start / Stop animation","Animasyonu başlat / durdur");
         set(tm_go_anim_radio.title,"SteelClock 128x64","SteelClock 128x64");
         for (e,value) in &tm_go_anim_radio.entries {
-            if value.is_none() {set(*e,"Off / Clock","Kapalı / Saat");}
+            match value {
+                None => set(*e,"Off / Clock","Kapalı / Saat"),
+                Some(a) => { let (en, tr) = a.names(); set(*e, en, tr); }
+            }
         }
         set(tm_open_settings,"Open Settings...","Ayarları aç...");
         set(tm_ui_radio.title,"App opening mode","Uygulama açılış biçimi");

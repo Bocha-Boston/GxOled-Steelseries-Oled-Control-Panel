@@ -1,6 +1,6 @@
-//! Chrome of the profile (JSON) editor window: header, the card that frames the text area, a status line and
-//! the action bar. The text itself is a native EDIT control owned by the window host, which places it inside
-//! the rectangle returned by [`build`].
+//! Chrome of the profile (JSON) editor window: header, the profile's name, the card that frames the text area, a
+//! status line and the action bar. The name and the text are native EDIT controls owned by the window host, which
+//! places them inside [`name_rect`] and the rectangle returned by [`build`].
 
 use crate::{
     ctx::{ButtonKind, Ctx},
@@ -17,13 +17,29 @@ pub const FOOTER_H: f32 = 118.0;
 pub const TEXT_INSET: f32 = 14.0;
 pub const BUTTON_H: f32 = 44.0;
 const GAP: f32 = 12.0;
+/// The name row under the header (v0.8.0): caption on the left, the name field on the right.
+const NAME_Y: f32 = HEADER_H + 16.0;
+const NAME_H: f32 = 42.0;
+const NAME_LABEL_W: f32 = 128.0;
 
 /// Smallest content size (design units) at which the layout still works.
 pub const MIN_W: f32 = 760.0;
-pub const MIN_H: f32 = 480.0;
+pub const MIN_H: f32 = 540.0;
 
 fn card_rect(w: f32, h: f32) -> Rect {
-    Rect::new(MARGIN, HEADER_H + 16.0, w - 2.0 * MARGIN, (h - HEADER_H - 16.0 - FOOTER_H).max(120.0))
+    let top = NAME_Y + NAME_H + 14.0;
+    Rect::new(MARGIN, top, w - 2.0 * MARGIN, (h - top - FOOTER_H).max(120.0))
+}
+
+fn name_frame(w: f32) -> Rect {
+    Rect::new(MARGIN + NAME_LABEL_W, NAME_Y, w - 2.0 * MARGIN - NAME_LABEL_W, NAME_H)
+}
+
+/// Where the native name field goes for a `w`-design-unit-wide client area.
+pub fn name_rect(w: f32) -> Rect {
+    let f = name_frame(w);
+    // A single-line EDIT is about 22 du tall at the editor's font; centre it in the frame.
+    Rect::new(f.x + 12.0, f.y + (NAME_H - 24.0) / 2.0, f.w - 24.0, 24.0)
 }
 
 /// Where the native text control goes for a `w` × `h` design-unit client area.
@@ -46,6 +62,11 @@ pub fn build(c: &mut Ctx, w: f32, h: f32) -> Rect {
     c.sc.text_mid(MARGIN + 54.0, HEADER_H / 2.0 + 14.0, &sub, &Text::new(13.5, 400, p.text_muted));
     let hint = c.t("Ctrl+S saves and applies", "Ctrl+S kaydeder ve uygular");
     c.sc.text_mid(w - MARGIN, HEADER_H / 2.0, hint, &Text::new(12.5, 400, p.text_muted).end());
+
+    // Name row
+    let label = c.t("Profile name", "Profil adı");
+    c.sc.text_mid(MARGIN, NAME_Y + NAME_H / 2.0, label, &Text::new(14.0, 600, p.text));
+    c.card_frame(name_frame(w));
 
     // Text card
     let card = card_rect(w, h);

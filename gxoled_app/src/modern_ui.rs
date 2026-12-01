@@ -42,6 +42,10 @@ struct Snapshot {
 struct EditorCtx {
     animation: GoAnimation,
     target: PathBuf,
+    /// The target is the user's copy of a built-in (not a profile of the user's own).
+    builtin: bool,
+    /// The name the profile had when the editor opened it (or was last saved).
+    name: String,
 }
 
 struct Bridge {
@@ -727,21 +731,38 @@ fn profile_edit() {
     open_editor(entry, target, classic::pretty_json(&content));
 }
 
+/// "New" always opens a clean profile named "New Profile", whatever is selected in the list.
 fn profile_new() {
-    let Some(entry) = selected_entry() else { return };
-    let Some((name, target)) = classic::unique_profile_name(entry.animation) else {
+    let Some((name, target)) = classic::unique_profile_name() else {
         classic::profile_error("New Profile", &t("Unable to allocate a custom profile filename", "Özel profil dosya adı ayrılamadı"));
         return;
     };
-    // Only a proposed file name: nothing is created until the user saves a valid 128×64 profile.
-    let fresh = ProfileEntry { label: format!("{name} — New Profile"), animation: entry.animation, custom: Some(name) };
-    open_editor(fresh, target, "{\n\n}".to_owned());
+    // Only a proposed file name: nothing is created until the user saves a valid profile.
+    let fresh = ProfileEntry { label: crate::profiles::NEW_PROFILE_NAME.to_owned(), animation: GoAnimation::Custom, custom: Some(name) };
+    open_editor(fresh, target, crate::profiles::NEW_PROFILE.to_owned());
 }
 
 fn profile_import() {
     let Some(path) = modal(Kind::Settings, || pick_json(&t("Import profile", "Profil içe aktar"))) else { return };
-    match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| classic::create_profile_from_text(&text)) {
-        Ok((_, name)) => refresh_profiles(Some(name)),
+    let imported = std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| classic::create_profile_from_text(&text, &classic::stem_of(&path)));
+    match imported {
+        Ok((_, name, notes)) => {
+            refresh_profiles(Some(name));
+            if !notes.is_empty() {
+                // Imported, but not all of it: say what was left out and why.
+                let title = t("Profile imported", "Profil içe aktarıldı");
+                let head = t("These parts cannot run in GxOled and were left out:", "Şu bölümler GxOled'de çalışamadığı için çıkarıldı:");
+                modal(Kind::Settings, || {
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Info)
+                        .set_title(&title)
+                        .set_description(&format!("{head}\n\n• {}", notes.join("\n• ")))
+                        .show()
+                });
+            }
+        }
         Err(err) => classic::profile_error(&t("Import failed", "İçe aktarma başarısız"), &err),
     }
 }
@@ -796,6 +817,16 @@ fn set_status(message: String, ok: bool) {
     });
 }
 
+/// The name the editor shows for a profile: its config_name, else the list label (built-ins: their name).
+fn display_name(entry: &ProfileEntry, content: &str) -> String {
+    if entry.custom.is_none() {
+        // A built-in keeps its own name; typing another one saves a copy under that name.
+        let (en, tr) = entry.animation.names();
+        return if lang() == Lang::Tr { tr } else { en }.to_owned();
+    }
+    crate::profiles::name_of(content).unwrap_or_else(|| entry.label.clone())
+}
+
 fn open_editor(entry: ProfileEntry, target: PathBuf, content: String) {
     let (dark, snap) = with_bridge(|b| (b.theme == ConfigTheme::Dark, b.snapshot.clone())).unwrap_or((true, None));
     if !modern_window::exists(Kind::Editor) {
@@ -810,14 +841,16 @@ fn open_editor(entry: ProfileEntry, target: PathBuf, content: String) {
             return;
         }
     }
-    with_bridge(|b| b.editor = Some(EditorCtx { animation: entry.animation, target }));
+    let name = display_name(&entry, &content);
+    with_bridge(|b| b.editor = Some(EditorCtx { animation: entry.animation, target, builtin: entry.custom.is_none(), name: name.clone() }));
     modern_window::with_ui(Kind::Editor, |ui| {
-        ui.model.editor_title = entry.label.clone();
+        ui.model.editor_title = name.clone();
         ui.model.editor_status.clear();
         ui.model.editor_status_ok = true;
         ui.invalidate();
     });
-    modern_window::set_title(Kind::Editor, &format!("GxOled — {}", entry.label));
+    modern_window::set_title(Kind::Editor, &format!("GxOled — {name}"));
+    modern_window::editor_set_name(&name);
     modern_window::editor_set_text(&content);
     modern_window::show(Kind::Editor);
     modern_window::editor_focus();
@@ -834,70 +867,85 @@ fn editor_action(id: u32) {
     }
 }
 
-/// Current text, validated as a profile for the editor's animation.
+/// Current text, validated as a profile.
 fn editor_valid_text() -> Result<(String, GoAnimation), String> {
     let text = modern_window::editor_text().ok_or_else(|| t("The editor is not available", "Düzenleyici kullanılamıyor"))?;
-    if text.len() > 65_536 {
+    if text.len() > crate::profiles::MAX_BYTES {
         return Err(t("Profile must be smaller than 64 KiB", "Profil 64 KiB'den küçük olmalı"));
     }
     let kind = classic::valid_profile_text(&text)?;
     Ok((text, kind))
 }
 
-fn editor_animation() -> Option<GoAnimation> {
-    with_bridge(|b| b.editor.as_ref().map(|e| e.animation)).flatten()
-}
-
+/// Save (or reset) the profile in the editor and run it.
+///
+/// - A profile of the user's is saved where it is, with the name from the name field (`config_name`).
+/// - A built-in is saved as the user's copy of it (`profiles/<name>.json`, Reset brings back the original) while
+///   it stays that animation under its own name. Typing another name, or making another widget the first one,
+///   saves a new profile of the user's instead and leaves the built-in alone.
 fn editor_apply(reset: bool) {
-    let Some((animation, target)) = with_bridge(|b| b.editor.as_ref().map(|e| (e.animation, e.target.clone()))).flatten() else {
+    let Some(ctx) = with_bridge(|b| b.editor.as_ref().map(|e| (e.animation, e.target.clone(), e.builtin, e.name.clone()))).flatten() else {
         return;
     };
+    let (animation, target, builtin, old_name) = ctx;
+    let typed = modern_window::editor_name().map(|n| crate::profiles::clean_name(&n)).unwrap_or_default();
+    let name = if typed.is_empty() { old_name.clone() } else { typed };
     let content = if reset {
-        classic::profile_default(animation).to_owned()
+        if builtin { classic::profile_default(animation).to_owned() } else { crate::profiles::NEW_PROFILE.to_owned() }
     } else {
         match editor_valid_text() {
-            Ok((text, kind)) if kind == animation => text,
-            Ok(_) => {
-                set_status(
-                    t(
-                        "This editor's widget type cannot be changed. Import a new preset instead.",
-                        "Bu düzenleyicinin widget türü değiştirilemez. Bunun yerine yeni bir ön ayar içe aktarın.",
-                    ),
-                    false,
-                );
-                return;
-            }
-            Err(err) => {
-                set_status(err, false);
-                return;
-            }
+            Ok((text, _)) => text,
+            Err(err) => return set_status(err, false),
         }
     };
-    let in_custom = classic::custom_directory().is_some_and(|d| target.starts_with(d));
-    let written = if reset && !in_custom {
-        // A built-in profile resets by removing the user's override.
+    let kind = match classic::valid_profile_text(&content) {
+        Ok(k) => k,
+        Err(err) => return set_status(err, false),
+    };
+    // Where it goes.
+    let as_copy = builtin && !reset && (name != old_name || kind != crate::profiles::kind_of(&serde_json::from_str(classic::profile_default(animation)).unwrap_or_default()));
+    let (target, builtin) = if as_copy {
+        match classic::unique_profile_name() {
+            Some((_, path)) => (path, false),
+            None => return set_status(t("Unable to allocate a custom profile filename", "Özel profil dosya adı ayrılamadı"), false),
+        }
+    } else {
+        (target, builtin)
+    };
+    let content = if builtin { content } else { crate::profiles::with_name(&content, &name) };
+    let written = if reset && builtin {
+        // A built-in resets by removing the user's copy.
         match std::fs::remove_file(&target) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
     } else {
-        target
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|_| std::fs::write(&target, content.as_bytes()))
+        target.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&target, content.as_bytes()))
     };
     if let Err(err) = written {
-        set_status(err.to_string(), false);
-        return;
+        return set_status(err.to_string(), false);
     }
-    if reset {
-        modern_window::editor_set_text(&classic::pretty_json(&content));
-    }
-    let name = if in_custom { target.file_name().and_then(|x| x.to_str()).map(str::to_owned) } else { None };
-    send(MenuEvent::SetGoProfile(animation, name.clone()));
-    refresh_profiles(name);
+    let run_as = if builtin { animation } else { kind };
+    with_bridge(|b| b.editor = Some(EditorCtx { animation: run_as, target: target.clone(), builtin, name: name.clone() }));
+    // The text stays as the user wrote it (only the name may have changed); Reset shows the formatted template.
+    modern_window::editor_set_text(&if reset { classic::pretty_json(&content) } else { content.clone() });
+    modern_window::editor_set_name(&name);
+    modern_window::set_title(Kind::Editor, &format!("GxOled — {name}"));
+    modern_window::with_ui(Kind::Editor, |ui| {
+        ui.model.editor_title = name.clone();
+        ui.invalidate();
+    });
+    let file = if builtin { None } else { target.file_name().and_then(|x| x.to_str()).map(str::to_owned) };
+    send(MenuEvent::SetGoProfile(run_as, file.clone()));
+    refresh_profiles(file);
     set_status(
-        if reset { t("Reset to the starter template and applied.", "Başlangıç şablonuna döndürüldü ve uygulandı.") } else { t("Saved and applied.", "Kaydedildi ve uygulandı.") },
+        if reset {
+            t("Reset to the starter template and applied.", "Başlangıç şablonuna döndürüldü ve uygulandı.")
+        } else if as_copy {
+            t("Saved as a new profile of yours and applied; the built-in is unchanged.", "Sizin yeni profiliniz olarak kaydedildi ve uygulandı; yerleşik profil değişmedi.")
+        } else {
+            t("Saved and applied.", "Kaydedildi ve uygulandı.")
+        },
         true,
     );
 }
@@ -916,24 +964,21 @@ fn editor_format() {
 }
 
 fn editor_import() {
-    let Some(animation) = editor_animation() else { return };
     let Some(path) = modal(Kind::Editor, || pick_json(&t("Import JSON", "JSON içe aktar"))) else { return };
-    let text = match std::fs::read_to_string(path) {
+    let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(err) => return set_status(err.to_string(), false),
     };
-    match classic::valid_profile_text(&text) {
-        Ok(kind) if kind == animation => {
-            modern_window::editor_set_text(&classic::pretty_json(&text));
-            set_status(t("Imported — press Save & Apply to keep it.", "İçe aktarıldı — saklamak için Kaydet ve Uygula'ya basın."), true);
+    match crate::profiles::sanitize_import(&text, &classic::stem_of(&path)) {
+        Ok((clean, notes)) => {
+            if let Some(name) = crate::profiles::name_of(&clean) {
+                modern_window::editor_set_name(&name);
+            }
+            modern_window::editor_set_text(&clean);
+            let done = t("Imported — press Save & Apply to keep it.", "İçe aktarıldı — saklamak için Kaydet ve Uygula'ya basın.");
+            let left_out = t("Left out:", "Çıkarılanlar:");
+            set_status(if notes.is_empty() { done } else { format!("{done} {left_out} {}", notes.join("; ")) }, true);
         }
-        Ok(_) => set_status(
-            t(
-                "This JSON contains a different animation. Use Import on the Animations page instead.",
-                "Bu JSON farklı bir animasyon içeriyor. Bunun yerine Animasyonlar sayfasındaki İçe aktar'ı kullanın.",
-            ),
-            false,
-        ),
         Err(err) => set_status(err, false),
     }
 }
@@ -943,6 +988,8 @@ fn editor_export() {
         Ok(v) => v,
         Err(err) => return set_status(err, false),
     };
+    let name = modern_window::editor_name().map(|n| crate::profiles::clean_name(&n)).unwrap_or_default();
+    let text = crate::profiles::with_name(&text, &name);
     let Some(dest) = modal(Kind::Editor, || save_json(&t("Export JSON", "JSON dışa aktar"))) else { return };
     match std::fs::write(dest, classic::pretty_json(&text)) {
         Ok(()) => set_status(t("Exported.", "Dışa aktarıldı."), true),

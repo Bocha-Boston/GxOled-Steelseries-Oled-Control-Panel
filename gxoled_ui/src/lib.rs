@@ -377,6 +377,16 @@ impl Ui {
         Some(((r.x * s).round() as i32, (r.y * s).round() as i32, (r.w * s).round() as i32, (r.h * s).round() as i32))
     }
 
+    /// Where the host puts the editor's native name field, in pixels (editor surface only).
+    pub fn editor_name_rect_px(&self) -> Option<(i32, i32, i32, i32)> {
+        if self.model.surface != Surface::Editor {
+            return None;
+        }
+        let (w, _, s) = self.du();
+        let r = editor::name_rect(w);
+        Some(((r.x * s).round() as i32, (r.y * s).round() as i32, (r.w * s).round() as i32, (r.h * s).round() as i32))
+    }
+
     // ───────────────────────── input ─────────────────────────
 
     fn to_du(&self, x: f32, y: f32) -> (f32, f32) {

@@ -57,6 +57,9 @@ func TestHackerCodeIsABuiltInAnimationAndTypes(t *testing.T) {
 
 func TestEveryBuiltInProfileParses(t *testing.T) {
 	for name, b := range builtins {
+		if b.file == "" {
+			continue // "custom": always a file of the user's
+		}
 		data, err := profiles.ReadFile("profiles/" + b.file)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -101,8 +104,8 @@ func TestProfilesThatMustBeRejected(t *testing.T) {
 			"position": map[string]any{"x": 0, "y": 0, "w": 128, "h": 64}, "text": map[string]any{"font": `\\host\share\x.ttf`}}), "not a path"},
 		"font path": {"hacker", profileJSON(t, 33, map[string]any{"type": "hacker_code",
 			"position": map[string]any{"x": 0, "y": 0, "w": 128, "h": 64}, "text": map[string]any{"font": `C:/fonts/x.ttf`}}), "not a path"},
-		"refresh too fast":  {"life", profileJSON(t, 1, life), "invalid 128x64"},
-		"refresh too slow":  {"life", profileJSON(t, 5000, life), "invalid 128x64"},
+		"refresh too fast":  {"life", profileJSON(t, 1, life), "refresh_rate_ms"},
+		"refresh too slow":  {"life", profileJSON(t, 5000, life), "refresh_rate_ms"},
 		"unknown animation": {"doom", profileJSON(t, 33, life), "unknown animation"},
 		"oversized profile": {"life", append(profileJSON(t, 33, life), bytes.Repeat([]byte(" "), maxProfileBytes)...), "too large"},
 		"all widgets disabled": {"life", profileJSON(t, 33, map[string]any{"type": "game_of_life", "enabled": false,

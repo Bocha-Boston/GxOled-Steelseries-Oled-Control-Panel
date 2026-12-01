@@ -70,18 +70,29 @@ impl Runner {
         Self::launch(animation, ProfileArg::Json(profile_json))
     }
 
+    /// Run a built-in (`animation`, with the user's edited copy of its profile if there is one) or a profile file
+    /// of the user's (`filename` in `profiles/custom`, run as "custom": any first widget the helper allows).
     pub fn start(animation: &str, filename: Option<&str>) -> Result<Self> {
-        let config = directories::BaseDirs::new().map(|base| {
-            let profiles = base.config_dir().join("GxOled").join("profiles");
-            // Never let filenames supplied by a profile file escape its dedicated folder.
-            match filename.filter(|s| !s.is_empty() && s.ends_with(".json")
-                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
-                && !s.contains("..")) {
-                Some(name) => profiles.join("custom").join(name),
-                None => profiles.join(format!("{animation}.json")),
+        let profiles = directories::BaseDirs::new().map(|base| base.config_dir().join("GxOled").join("profiles"));
+        // Never let filenames supplied by a profile file escape its dedicated folder.
+        let custom = filename
+            .filter(|s| {
+                !s.is_empty()
+                    && s.ends_with(".json")
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+                    && !s.contains("..")
+            })
+            .and_then(|name| profiles.as_ref().map(|p| p.join("custom").join(name)))
+            .filter(|path| path.is_file());
+        match custom {
+            Some(path) => Self::launch("custom", ProfileArg::File(Some(path))),
+            // A custom profile that is gone falls back to the built-in it was made from.
+            None if animation == "custom" => anyhow::bail!("the profile file is missing"),
+            None => {
+                let edited = profiles.map(|p| p.join(format!("{animation}.json"))).filter(|path| path.is_file());
+                Self::launch(animation, ProfileArg::File(edited))
             }
-        });
-        Self::launch(animation, ProfileArg::File(config.filter(|path| path.is_file())))
+        }
     }
 
     fn launch(animation: &str, profile: ProfileArg) -> Result<Self> {

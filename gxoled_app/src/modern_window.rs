@@ -103,7 +103,9 @@ const STYLE: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 const WM_EDITOR_SAVE: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3; // lives in Win32_UI_Controls, which is only needed for SetWindowTheme
 const EDIT_ID: usize = 4001;
+const NAME_ID: usize = 4002;
 const ES_MULTILINE: u32 = 0x0004;
+const ES_AUTOHSCROLL: u32 = 0x0080;
 const ES_AUTOVSCROLL: u32 = 0x0040;
 const ES_NOHIDESEL: u32 = 0x0100;
 const ES_WANTRETURN: u32 = 0x1000;
@@ -131,6 +133,8 @@ struct Win {
     painted_once: bool,
     // Editor only.
     edit: HWND,
+    /// The profile's name (v0.8.0).
+    name_edit: HWND,
     edit_font: HFONT,
     edit_brush: HBRUSH,
 }
@@ -464,6 +468,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     SetWindowPos(edit, null_mut(), x, y, tw, th, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
             }
+            place_name_edit(hwnd);
             invalidate(hwnd);
             return 0;
         }
@@ -478,6 +483,9 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if !edit.is_null() {
                     let font = make_edit_font(new_dpi);
                     SendMessageW(edit, WM_SETFONT_MSG, font as usize, 1);
+                    if let Some(name) = with_win(hwnd, |w| w.name_edit).filter(|n| !n.is_null()) {
+                        SendMessageW(name, WM_SETFONT_MSG, font as usize, 1);
+                    }
                     with_win(hwnd, |w| w.edit_font = font);
                     if !old_font.is_null() {
                         DeleteObject(old_font);
@@ -739,6 +747,7 @@ pub fn create(kind: Kind, title: &str, dark: bool, mut ui: Ui) -> Result<(), Str
         tracking: false,
         painted_once: false,
         edit: null_mut(),
+        name_edit: null_mut(),
         edit_font: null_mut(),
         edit_brush: null_mut(),
     }));
@@ -788,6 +797,7 @@ pub fn create(kind: Kind, title: &str, dark: bool, mut ui: Ui) -> Result<(), Str
                 }
             }
         }
+        place_name_edit(hwnd);
     }
     apply_theme(kind, dark);
     Ok(())
@@ -810,11 +820,31 @@ fn create_edit(parent: HWND, dpi: u32, dark: bool) {
             EDIT_PREV.store(prev, Ordering::Release);
         }
         let brush = CreateSolidBrush(colorref(theme::palette(dark).card));
+        // The profile's name: one line, at most 64 characters (`profiles::clean_name`).
+        let name_style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL;
+        let name = CreateWindowExW(0, wide("EDIT").as_ptr(), wide("").as_ptr(), name_style, 0, 0, 100, 24, parent, NAME_ID as HMENU, inst, null());
+        if !name.is_null() {
+            SendMessageW(name, EM_SETLIMITTEXT, 64, 0);
+            SendMessageW(name, WM_SETFONT_MSG, font as usize, 1);
+            // Same keys as the text: Ctrl+S saves, Ctrl+A selects all, no beeps (both are EDIT controls, so the
+            // previous window procedure stored in EDIT_PREV is the same).
+            SetWindowLongPtrW(name, GWLP_WNDPROC, edit_proc as *const () as usize as isize);
+        }
         with_win(parent, |w| {
             w.edit = edit;
+            w.name_edit = name;
             w.edit_font = font;
             w.edit_brush = brush;
         });
+    }
+}
+
+/// Put the name field where the editor layout wants it.
+fn place_name_edit(hwnd: HWND) {
+    if let Some((name, Some((x, y, w, h)))) = with_win(hwnd, |w| (w.name_edit, w.ui.editor_name_rect_px())) {
+        if !name.is_null() {
+            unsafe { SetWindowPos(name, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+        }
     }
 }
 
@@ -904,19 +934,23 @@ pub fn apply_theme(kind: Kind, dark: bool) {
         DwmSetWindowAttribute(hwnd, 36, &text as *const u32 as *const c_void, 4); // DWMWA_TEXT_COLOR
         DwmSetWindowAttribute(hwnd, 34, &border as *const u32 as *const c_void, 4); // DWMWA_BORDER_COLOR
     }
-    if let Some((edit, old_brush)) = with_win(hwnd, |w| {
+    if let Some((edit, name, old_brush)) = with_win(hwnd, |w| {
         w.dark = dark;
         let old = w.edit_brush;
         if !w.edit.is_null() {
             w.edit_brush = unsafe { CreateSolidBrush(colorref(p.card)) };
         }
-        (w.edit, old)
+        (w.edit, w.name_edit, old)
     }) {
         if !edit.is_null() {
             unsafe {
                 let class = if dark { wide("DarkMode_Explorer") } else { wide("Explorer") };
                 SetWindowTheme(edit, class.as_ptr(), null());
                 InvalidateRect(edit, null(), 1);
+                if !name.is_null() {
+                    SetWindowTheme(name, class.as_ptr(), null());
+                    InvalidateRect(name, null(), 1);
+                }
             }
             if !old_brush.is_null() {
                 unsafe { DeleteObject(old_brush) };
@@ -953,6 +987,29 @@ pub fn editor_set_text(text: &str) {
     if let Some(edit) = edit_handle() {
         let crlf = text.replace("\r\n", "\n").replace('\n', "\r\n");
         unsafe { SetWindowTextW(edit, wide(&crlf).as_ptr()) };
+    }
+}
+
+fn name_handle() -> Option<HWND> {
+    let hwnd = hwnd_of(Kind::Editor)?;
+    let name = with_win(hwnd, |w| w.name_edit)?;
+    if name.is_null() { None } else { Some(name) }
+}
+
+/// The profile name typed in the editor.
+pub fn editor_name() -> Option<String> {
+    let name = name_handle()?;
+    unsafe {
+        let len = GetWindowTextLengthW(name).clamp(0, 256);
+        let mut buf = vec![0u16; len as usize + 1];
+        let read = GetWindowTextW(name, buf.as_mut_ptr(), len + 1);
+        Some(String::from_utf16_lossy(&buf[..read.max(0) as usize]))
+    }
+}
+
+pub fn editor_set_name(text: &str) {
+    if let Some(name) = name_handle() {
+        unsafe { SetWindowTextW(name, wide(text).as_ptr()) };
     }
 }
 

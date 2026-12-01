@@ -31,12 +31,25 @@ import (
 
 	// Widget packages register their types in init.
 	_ "github.com/pozitronik/steelclock-go/internal/widget/audiovisualizer"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/battery"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/clock"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/cpu"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/disk"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/fps"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/gameoflife"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/gpu"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/gxeffects"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/hackercode"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/hyperspace"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/keyboard"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/keyboardlayout"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/matrix"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/memory"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/network"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/screenmirror"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/starwarsintro"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/volume"
+	_ "github.com/pozitronik/steelclock-go/internal/widget/volumemeter"
 )
 
 //go:embed profiles/*.json
@@ -52,13 +65,16 @@ const (
 	maxWidgets = 8
 	// maxWidgetSide bounds the size of one widget (the canvas clips; this only limits allocations).
 	maxWidgetSide = 512
+	// maxDisplaySide bounds the display of a profile. Profiles made for other SteelSeries screens (128x40,
+	// 128x36, 128x52, ...) are drawn at their size and centred on the 128x64 screen; larger ones are scaled down.
+	maxDisplaySide = 512
 )
 
 // builtin is one name the host may pass with --animation.
 type builtin struct {
-	// file is the embedded default profile.
+	// file is the embedded default profile ("" for "custom": a profile file or stdin is required).
 	file string
-	// main is the widget type the profile's first widget must have.
+	// main is the widget type the profile's first widget must have ("" = any allowed type).
 	main string
 	// capture is true for the types that read the screen or the audio output. They run only when the host
 	// asks for exactly that name, never because an imported animation profile mentions them.
@@ -73,15 +89,58 @@ var builtins = map[string]builtin{
 	"hacker":       {file: "hacker_code.json", main: "hacker_code"},
 	"visualizer":   {file: "audio_visualizer.json", main: "audio_visualizer", capture: true},
 	"screenmirror": {file: "screen_mirror.json", main: "screen_mirror", capture: true},
+	// v0.8.0: GxOled's own effects.
+	"fire":   {file: "gx_fire.json", main: "gx_fire"},
+	"snow":   {file: "gx_snow.json", main: "gx_snow"},
+	"pong":   {file: "gx_pong.json", main: "gx_pong"},
+	"bounce": {file: "gx_bounce.json", main: "gx_bounce"},
+	// v0.8.0: SteelClock's own 128x64 profiles, unchanged, and GxOled combinations of the widgets.
+	"clock":        {file: "clock.json"},
+	"clock_analog": {file: "gx_clock_analog.json"},
+	"clock_binary": {file: "gx_clock_binary.json"},
+	"cpu":          {file: "cpu.json"},
+	"memory":       {file: "memory.json"},
+	"disk":         {file: "disk.json"},
+	"network":      {file: "network.json"},
+	"gpu":          {file: "gpu.json"},
+	"battery":      {file: "battery.json"},
+	"keyboard":     {file: "keyboard.json"},
+	"volume":       {file: "volume.json"},
+	"volume_meter": {file: "volume_meter.json"},
+	"matrix_clock": {file: "gx_matrix_clock.json"},
+	"fire_clock":   {file: "gx_fire_clock.json"},
+	"dashboard":    {file: "gx_dashboard.json"},
+	// Any profile the user made or imported (GxOled passes it with --profile-file).
+	"custom": {},
 }
 
-// visualTypes may appear in any profile (they draw procedurally and read nothing from the system).
+// visualTypes may appear in any animation profile: they draw procedurally, or show local state of this PC (time,
+// load, memory, disk and network counters, GPU load, the frame rate RTSS measures, battery, lock keys, keyboard
+// layout, volume level). None of them reads the screen, records the sound or reaches the network. The types that
+// do (screen_mirror, audio_visualizer; weather, telegram, spotify, doom and the other upstream network widgets are
+// not even compiled in) are refused.
 var visualTypes = map[string]bool{
-	"matrix":         true,
-	"hyperspace":     true,
-	"starwars_intro": true,
-	"game_of_life":   true,
-	"hacker_code":    true,
+	"matrix":          true,
+	"hyperspace":      true,
+	"starwars_intro":  true,
+	"game_of_life":    true,
+	"hacker_code":     true,
+	"gx_fire":         true,
+	"gx_snow":         true,
+	"gx_pong":         true,
+	"gx_bounce":       true,
+	"clock":           true,
+	"cpu":             true,
+	"memory":          true,
+	"disk":            true,
+	"network":         true,
+	"gpu":             true,
+	"fps":             true,
+	"battery":         true,
+	"keyboard":        true,
+	"keyboard_layout": true,
+	"volume":          true,
+	"volume_meter":    true,
 }
 
 // legacyTypes keep the exact behaviour of GxOled up to v0.6.2: their profiles are used as written, without
@@ -144,6 +203,8 @@ func loadProfile(name string, src source) ([]byte, builtin, error) {
 		defer f.Close()
 		data, err := readLimited(f)
 		return data, b, err
+	case b.file == "":
+		return nil, b, fmt.Errorf("animation %q needs a profile file", name)
 	default:
 		data, err := profiles.ReadFile("profiles/" + b.file)
 		return data, b, err
@@ -156,14 +217,15 @@ func parseProfile(data []byte, b builtin) (*config.Config, []config.WidgetConfig
 	if err := json.Unmarshal(data, &conf); err != nil {
 		return nil, nil, err
 	}
-	if conf.Display.Width != displayWidth || conf.Display.Height != displayHeight || conf.RefreshRateMs < 10 || conf.RefreshRateMs > 1000 {
-		return nil, nil, fmt.Errorf("invalid 128x64 source profile")
+	if conf.Display.Width < 1 || conf.Display.Height < 1 || conf.Display.Width > maxDisplaySide || conf.Display.Height > maxDisplaySide ||
+		conf.RefreshRateMs < 10 || conf.RefreshRateMs > 1000 {
+		return nil, nil, fmt.Errorf("invalid profile: display 1-%d px, refresh_rate_ms 10-1000", maxDisplaySide)
 	}
 	if len(conf.Widgets) == 0 || len(conf.Widgets) > maxWidgets {
 		return nil, nil, fmt.Errorf("a profile needs 1 to %d widgets", maxWidgets)
 	}
-	if conf.Widgets[0].Type != b.main {
-		return nil, nil, fmt.Errorf("invalid 128x64 source profile: the first widget must be %q", b.main)
+	if b.main != "" && conf.Widgets[0].Type != b.main {
+		return nil, nil, fmt.Errorf("invalid profile: the first widget must be %q", b.main)
 	}
 	var enabled []config.WidgetConfig
 	for i := range conf.Widgets {
@@ -285,6 +347,35 @@ func compositeTransparent(canvas *image.Gray, img image.Image, pos config.Positi
 	}
 }
 
+// fitToScreen puts a frame of any profile size on the 128x64 screen: unchanged when it is 128x64, centred when it
+// is smaller (a 128x40 keyboard profile gets a black band above and below), scaled down to fit (nearest
+// neighbour, aspect ratio kept) and centred when it is larger.
+func fitToScreen(img image.Image, screen *image.Gray, background uint8) image.Image {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w == displayWidth && h == displayHeight {
+		return img
+	}
+	for i := range screen.Pix {
+		screen.Pix[i] = background
+	}
+	scale := 1.0
+	if w > displayWidth || h > displayHeight {
+		scale = min(float64(displayWidth)/float64(w), float64(displayHeight)/float64(h))
+	}
+	dw, dh := max(int(float64(w)*scale), 1), max(int(float64(h)*scale), 1)
+	ox, oy := (displayWidth-dw)/2, (displayHeight-dh)/2
+	for y := 0; y < dh; y++ {
+		sy := b.Min.Y + min(int(float64(y)/scale), h-1)
+		for x := 0; x < dw; x++ {
+			sx := b.Min.X + min(int(float64(x)/scale), w-1)
+			r, g, bl, _ := img.At(sx, sy).RGBA()
+			screen.SetGray(ox+x, oy+y, color.Gray{Y: uint8(((299*r + 587*g + 114*bl) / 1000) >> 8)})
+		}
+	}
+	return screen
+}
+
 // frameOf returns the image of one frame: the composite of all layers, or the single legacy widget's image.
 func frameOf(canvas *image.Gray, background uint8, layers []layer, legacySingle bool) (image.Image, error) {
 	if legacySingle {
@@ -324,7 +415,8 @@ func runFrom(name string, maxFrames int, output io.Writer, src source) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	writer := bufio.NewWriterSize(output, 4096)
-	canvas := image.NewGray(image.Rect(0, 0, displayWidth, displayHeight))
+	canvas := image.NewGray(image.Rect(0, 0, conf.Display.Width, conf.Display.Height))
+	screen := image.NewGray(image.Rect(0, 0, displayWidth, displayHeight))
 	background := uint8(0)
 	if conf.Display.Background > 0 && conf.Display.Background <= 255 {
 		background = uint8(conf.Display.Background)
@@ -332,7 +424,7 @@ func runFrom(name string, maxFrames int, output io.Writer, src source) error {
 	buffer := make([]byte, frameBytes)
 	// A profile of one of the first four effects with a single widget takes exactly the path it took up to
 	// v0.6.2 (the widget's own image, scaled to the screen by ImageToBytes if it is not 128x64).
-	legacySingle := len(layers) == 1 && legacyTypes[cfgs[0].Type]
+	legacySingle := len(layers) == 1 && legacyTypes[cfgs[0].Type] && conf.Display.Width == displayWidth && conf.Display.Height == displayHeight
 	for frame := 0; maxFrames == 0 || frame < maxFrames; frame++ {
 		for _, l := range layers {
 			if err := l.w.Update(); err != nil {
@@ -342,6 +434,9 @@ func runFrom(name string, maxFrames int, output io.Writer, src source) error {
 		frameImage, err := frameOf(canvas, background, layers, legacySingle)
 		if err != nil {
 			return err
+		}
+		if !legacySingle {
+			frameImage = fitToScreen(frameImage, screen, background)
 		}
 		mono, err := bitmap.ImageToBytes(frameImage, displayWidth, displayHeight, buffer)
 		if err != nil {
@@ -367,10 +462,10 @@ func main() {
 	// COM (audio capture) is per OS thread: widgets are created, updated and stopped on this one.
 	runtime.LockOSThread()
 	log.SetOutput(os.Stderr)
-	animation := flag.String("animation", "", "matrix, hyperspace, starwars, life, hacker, visualizer or screenmirror")
+	animation := flag.String("animation", "", "a built-in name (matrix, fire, clock, ...; see builtins), custom, visualizer or screenmirror")
 	frames := flag.Int("frames", 0, "number of frames (0 = run until stopped)")
-	custom := flag.String("profile-file", "", "user-customized 128x64 profile JSON")
-	fromStdin := flag.Bool("profile-stdin", false, "read the 128x64 profile JSON from standard input")
+	custom := flag.String("profile-file", "", "user-customized profile JSON")
+	fromStdin := flag.Bool("profile-stdin", false, "read the profile JSON from standard input")
 	flag.Parse()
 	src := source{file: *custom}
 	if *fromStdin {

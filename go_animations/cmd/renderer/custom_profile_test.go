@@ -24,11 +24,11 @@ func TestCustomProfileUsesOriginalWidgetAndValidatesDimensions(t *testing.T) {
 	if buffer.Len() != 2*1024 {
 		t.Fatalf("got %d bytes", buffer.Len())
 	}
-	invalid := bytes.Replace(original, []byte(`"width": 128`), []byte(`"width": 40`), 1)
+	invalid := bytes.Replace(original, []byte(`"width": 128`), []byte(`"width": 4000`), 1)
 	if err := os.WriteFile(path, invalid, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := runWithProfile("matrix", 1, &buffer, path); err == nil {
-		t.Fatal("expected 128x64 check to reject invalid file")
+		t.Fatal("expected the size check to reject a 4000 px display")
 	}
 }
