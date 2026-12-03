@@ -151,6 +151,11 @@ pub fn install_tray_hook(mode: ConfigUiMode) {
     classic::install_tray_hook(mode);
 }
 
+/// Where the modern window reads the OLED frame while Windows moves or sizes it (the main loop waits then).
+pub fn set_frame_tap(tap: gxoled_draw::FrameTap) {
+    modern_ui::set_frame_tap(tap);
+}
+
 /// Show a 128x64 frame in the OLED mirror of both windows. `live`: it is what the base station is really showing.
 pub fn preview(bitmap: &Bitmap, live: bool) {
     classic::preview(bitmap);

@@ -160,8 +160,9 @@ pub fn render(style: MonitorStyle, s: &HwStats) -> Bitmap {
                 let cx = centres[i];
                 c.art(cx - 6, 1, icon, true);
                 SANS11.draw(&mut c, cx, 16, top, Align::Center, true);
-                // A long third value (e.g. "144 FPS") steps down to the smaller faces, as in the original.
-                let room = col - 2;
+                // A long third value (e.g. "144 FPS") steps down to the smaller faces, as in the original; the
+                // outer columns keep 4 px from the screen edges (OLED pixel shift).
+                let room = col - 8;
                 if SANS11.width(bottom) <= room {
                     SANS11.draw(&mut c, cx, 29, bottom, Align::Center, true);
                 } else if SANS9.width(bottom) <= room {
@@ -178,30 +179,30 @@ pub fn render(style: MonitorStyle, s: &HwStats) -> Bitmap {
                 (27, ICON_RAM, ram_u, s.ram_load, sub),
             ];
             for (y, icon, mid, load, right) in rows {
-                c.art(2, y, icon, true);
-                SANS9.draw(&mut c, 17, y + 2, &mid, Align::Left, true);
-                meter(&mut c, 50, y + 2, 34, 8, load);
-                if SANS9.width(&right) > 40 {
-                    PIX5.draw(&mut c, W - 2, y + 2, &right, Align::Right, true);
+                c.art(4, y, icon, true);
+                SANS9.draw(&mut c, 19, y + 2, &mid, Align::Left, true);
+                meter(&mut c, 51, y + 2, 32, 8, load);
+                if SANS9.width(&right) > 38 {
+                    PIX5.draw(&mut c, W - 4, y + 2, &right, Align::Right, true);
                 } else {
-                    SANS9.draw(&mut c, W - 2, y + 2, &right, Align::Right, true);
+                    SANS9.draw(&mut c, W - 4, y + 2, &right, Align::Right, true);
                 }
             }
         }
         MonitorStyle::CompactSplit => {
-            c.rounded_rect(1, 1, 74, 38, true);
-            c.art(4, 4, ICON_CPU, true);
-            SANS9.draw(&mut c, 19, 6, &cpu_t, Align::Left, true);
-            SANS9.draw(&mut c, 71, 6, &cpu_l, Align::Right, true);
-            c.hline(4, 71, 19, true);
-            c.art(4, 22, ICON_GPU, true);
-            SANS9.draw(&mut c, 19, 24, &gpu_t, Align::Left, true);
-            SANS9.draw(&mut c, 71, 24, &gpu_l, Align::Right, true);
-            c.rounded_rect(78, 1, 49, 38, true);
+            c.rounded_rect(4, 1, 72, 38, true);
+            c.art(7, 4, ICON_CPU, true);
+            SANS9.draw(&mut c, 22, 6, &cpu_t, Align::Left, true);
+            SANS9.draw(&mut c, 72, 6, &cpu_l, Align::Right, true);
+            c.hline(7, 72, 19, true);
+            c.art(7, 22, ICON_GPU, true);
+            SANS9.draw(&mut c, 22, 24, &gpu_t, Align::Left, true);
+            SANS9.draw(&mut c, 72, 24, &gpu_l, Align::Right, true);
+            c.rounded_rect(78, 1, 46, 38, true);
             c.art(81, 4, ICON_RAM, true);
             PIX5.draw(&mut c, 96, 7, &ram_u, Align::Left, true);
-            meter(&mut c, 82, 18, 41, 7, s.ram_load);
-            PIX5.draw(&mut c, 102, 29, &sub, Align::Center, true);
+            meter(&mut c, 81, 18, 40, 7, s.ram_load);
+            PIX5.draw(&mut c, 101, 29, &sub, Align::Center, true);
         }
         MonitorStyle::History => unreachable!(),
     }
@@ -210,30 +211,32 @@ pub fn render(style: MonitorStyle, s: &HwStats) -> Bitmap {
     screen
 }
 
-/// Two load graphs side by side (CPU left, GPU right) with their current values above them.
+/// Two load graphs side by side (CPU left, GPU right) with their current values above them. Everything stays
+/// 4 px away from the edges, where the OLED pixel shift would cut it off (the labels did in v0.8.0).
 fn history(s: &HwStats) -> Bitmap {
     let mut c = Bitmap::new(W as usize, 64, false);
     let panels = [
-        (0, "CPU", s.cpu_load, s.cpu_temp, &s.cpu_history),
-        (65, "GPU", s.gpu_load, s.gpu_temp, &s.gpu_history),
+        (4, "CPU", s.cpu_load, s.cpu_temp, &s.cpu_history),
+        (66, "GPU", s.gpu_load, s.gpu_temp, &s.gpu_history),
     ];
     for (x, name, load, t, hist) in panels {
-        PIX5.draw(&mut c, x + 1, 1, name, Align::Left, true);
+        PIX5.draw(&mut c, x, 4, name, Align::Left, true);
         let value = match t {
             Some(_) => format!("{} {}", pct(load), temp(t)),
             None => pct(load),
         };
-        PIX5.draw(&mut c, x + 62, 1, &value, Align::Right, true);
-        // Graph box 63 × 54 at y = 9; 61 columns of history inside.
-        c.rect(x, 9, 63, 55, true);
-        let inner_h = 53;
-        let cols = 61usize;
+        PIX5.draw(&mut c, x + 57, 4, &value, Align::Right, true);
+        // Graph box 58 × 48 from y = 12 to 59; 56 columns of history inside.
+        let top = 12;
+        c.rect(x, top, 58, 48, true);
+        let inner_h = 46;
+        let cols = 56usize;
         let start = hist.len().saturating_sub(cols);
         // A line (not a filled area: a large lit block wears an OLED and draws power).
         let mut prev: Option<(i32, i32)> = None;
         for (i, v) in hist[start..].iter().enumerate() {
             let px = x + 1 + (cols - (hist.len() - start)) as i32 + i as i32;
-            let py = 9 + inner_h - ((v.clamp(0.0, 100.0) / 100.0) * (inner_h - 1) as f32).round() as i32;
+            let py = top + inner_h - ((v.clamp(0.0, 100.0) / 100.0) * (inner_h - 1) as f32).round() as i32;
             match prev {
                 Some((qx, qy)) => c.line(qx, qy, px, py, true),
                 None => c.pixel(px, py, true),
@@ -241,9 +244,9 @@ fn history(s: &HwStats) -> Bitmap {
             prev = Some((px, py));
         }
         // Dotted 50 % line.
-        for px in (x + 2..x + 62).step_by(4) {
-            if !c.get(px, 9 + inner_h / 2 + 1) {
-                c.pixel(px, 9 + inner_h / 2 + 1, true);
+        for px in (x + 2..x + 57).step_by(4) {
+            if !c.get(px, top + inner_h / 2 + 1) {
+                c.pixel(px, top + inner_h / 2 + 1, true);
             }
         }
     }
@@ -299,6 +302,29 @@ mod tests {
         odd.fps = Some(f32::NAN);
         odd.ram_used_gb = Some(f32::NAN);
         assert_eq!((ram_sub(&odd), ram_used(&odd)), ("-- FPS".to_owned(), "--".to_owned()));
+    }
+
+    #[test]
+    fn nothing_is_drawn_where_the_pixel_shift_cuts_it_off() {
+        // The OLED shift moves frames up to 4 px each way; the 128 × 40 designs sit at y 12..52 anyway.
+        let mut long = stats();
+        long.cpu_load = Some(100.0);
+        long.gpu_load = Some(100.0);
+        long.cpu_temp = Some(100.0);
+        long.gpu_temp = Some(100.0);
+        long.fps = Some(999.0);
+        for style in ALL {
+            for s in [stats(), long.clone(), HwStats::default()] {
+                let b = render(style, &s);
+                for y in 0..64 {
+                    for x in 0..128 {
+                        if b.data[y * 128 + x] {
+                            assert!((4..124).contains(&x) && (4..60).contains(&y), "{style:?} pixel at {x},{y}:\n{}", ascii(&b));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

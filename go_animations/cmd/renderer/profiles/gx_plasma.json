@@ -1,0 +1,21 @@
+{
+  "config_name": "Plasma",
+  "refresh_rate_ms": 40,
+  "display": {
+    "width": 128,
+    "height": 64,
+    "background": 0
+  },
+  "widgets": [
+    {
+      "type": "gx_plasma",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "w": 128,
+        "h": 64,
+        "z": 0
+      }
+    }
+  ]
+}

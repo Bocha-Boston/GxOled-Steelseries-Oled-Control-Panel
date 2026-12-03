@@ -78,7 +78,13 @@ pub struct Hooks {
     pub on_event: fn(Kind, UiEvent),
     /// The window painted its first complete frame (used to clear the start-up crash marker).
     pub on_first_paint: fn(Kind),
+    /// Called about 25 times a second while the window is being moved or sized: Windows runs its own message loop
+    /// then, and the application's loop waits until the mouse button is released.
+    pub on_modal_tick: fn(Kind),
 }
+
+/// Timer that runs during a move / size loop.
+const MODAL_TIMER: usize = 0x6d6f;
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
 static FAILED: AtomicBool = AtomicBool::new(false);
@@ -429,6 +435,18 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_ERASEBKGND => return 1,
+        WM_ENTERSIZEMOVE => {
+            SetTimer(hwnd, MODAL_TIMER, 40, None);
+        }
+        WM_EXITSIZEMOVE => {
+            KillTimer(hwnd, MODAL_TIMER);
+        }
+        WM_TIMER if wp == MODAL_TIMER => {
+            if let (Some(h), Some(kind)) = (HOOKS.get(), with_win(hwnd, |w| w.kind)) {
+                (h.on_modal_tick)(kind);
+            }
+            return 0;
+        }
         WM_SHOWWINDOW => {
             // wp = 0: the window is being hidden; lp = 0: by a ShowWindow call (not because of an owner or minimise).
             if wp == 0 && lp == 0 {

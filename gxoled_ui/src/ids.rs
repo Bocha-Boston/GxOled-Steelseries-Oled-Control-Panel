@@ -10,14 +10,14 @@ pub const STYLE_DIGITAL_BOLD: u32 = 311;
 pub const STYLE_ANALOG_ROUND: u32 = 312;
 pub const STYLE_ANALOG_SQUARE: u32 = 313;
 pub const STYLE_CASIO: u32 = 314;
-// v0.8.0: designs recreated from OLED_Customizer.
+// v0.8.0: designs recreated from OLED_Customizer; 346 is the segment clock since v0.9.0 (Minimal Pill before).
 pub const STYLE_CLEAN: u32 = 340;
 pub const STYLE_BIG_BOLD: u32 = 341;
 pub const STYLE_SPLIT: u32 = 342;
 pub const STYLE_RIGHT_CAL: u32 = 343;
 pub const STYLE_MODERN_ANALOG: u32 = 344;
 pub const STYLE_MODERN_SQUARE: u32 = 345;
-pub const STYLE_PILL: u32 = 346;
+pub const STYLE_SEGMENT: u32 = 346;
 /// Every clock style, in gallery order.
 pub const CLOCK_STYLES: [u32; 12] = [
     STYLE_DIGITAL,
@@ -31,7 +31,7 @@ pub const CLOCK_STYLES: [u32; 12] = [
     STYLE_RIGHT_CAL,
     STYLE_MODERN_ANALOG,
     STYLE_MODERN_SQUARE,
-    STYLE_PILL,
+    STYLE_SEGMENT,
 ];
 
 pub const TIME_OFF: u32 = 320;
@@ -112,9 +112,9 @@ pub const STUDIO_SLIDER_COUNT: usize = 11;
 // Media page (v0.7.0).
 /// Audio visualizer while media plays (toggle).
 pub const VISUALIZER: u32 = 6350;
-/// v0.8.0: 6355..=6359 = classic text, Modern Card, Compact Bar, Centered Studio, Ultra Minimal.
+/// 6355..=6357 = classic text, Modern Card, Centered Studio.
 pub const MEDIA_STYLE_BASE: u32 = 6355;
-pub const MEDIA_STYLE_COUNT: u32 = 5;
+pub const MEDIA_STYLE_COUNT: u32 = 3;
 
 // Widgets page (v0.7.0).
 /// Start / stop buttons.
@@ -146,6 +146,9 @@ pub const WIDGET_MONITOR: u32 = 6304;
 pub const WIDGET_CALC: u32 = 6305;
 pub const WIDGET_MONITOR_ON: u32 = 6306;
 pub const WIDGET_CALC_ON: u32 = 6307;
+// v0.9.0: volume (master volume and level meter; no settings).
+pub const WIDGET_VOLUME: u32 = 6308;
+pub const WIDGET_VOLUME_ON: u32 = 6309;
 /// 6360..=6363 = 3-Column, Meter Bars, Compact Split, History.
 pub const MONITOR_STYLE_BASE: u32 = 6360;
 pub const MONITOR_STYLE_COUNT: u32 = 4;
@@ -160,6 +163,8 @@ pub const MONITOR_SRC_RTSS: u32 = 6368;
 pub const CALC_CAPTURE: u32 = 6369;
 /// Ctrl+Insert starts and stops the calculator from any app.
 pub const CALC_HOTKEY: u32 = 6370;
+/// v0.9.0: Core Temp as a sensor app of the System Monitor.
+pub const MONITOR_SRC_CORETEMP: u32 = 6371;
 /// Calculator keypad: `CALC_KEY_BASE + index` of [`CALC_KEYS`].
 pub const CALC_KEY_BASE: u32 = 6380;
 /// The keypad, row by row (`C` clear, `E` clear entry, `<` backspace).
@@ -167,7 +172,7 @@ pub const CALC_KEYS: [char; 20] = ['C', 'E', '<', '/', '7', '8', '9', '*', '4', 
 
 /// Chips and toggles of the widget cards (not the start / stop buttons, not the calculator keys).
 pub fn is_widget_setting(id: u32) -> bool {
-    (SCREEN_SCALE_BASE..WEBCAM_CAMERA_BASE + 3).contains(&id) || (MONITOR_STYLE_BASE..=CALC_HOTKEY).contains(&id)
+    (SCREEN_SCALE_BASE..WEBCAM_CAMERA_BASE + 3).contains(&id) || (MONITOR_STYLE_BASE..=MONITOR_SRC_CORETEMP).contains(&id)
 }
 
 /// The calculator key of a keypad button id.

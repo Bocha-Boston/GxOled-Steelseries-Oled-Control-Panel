@@ -20,8 +20,9 @@ https://github.com/pozitronik/steelclock-go (GPL-3.0, the same licence as GxOled
 - v0.8.0, from upstream commit `bcdee39`: the widgets `internal/widget/{clock,cpu,memory,disk,network,gpu,fps,battery,
   keyboard,keyboardlayout,volume,volumemeter}` with their unit tests (not the integration tests), the metrics
   providers `internal/metrics/{gopsutil,providers,types,mock}.go` (`gopsutil.go` changed, see below; not `hwmon.go`: the LibreHardwareMonitor web
-  client is left out, the helper never opens network connections), and the upstream 128x64 profiles
-  `{clock,cpu,memory,disk,network,gpu,battery,keyboard,volume,volume_meter}.json`, unchanged.
+  client is left out, the helper never opens network connections). They stay so that imported SteelClock profiles
+  that use them work. The upstream 128x64 profiles of these widgets (`clock.json`, `cpu.json` … `volume_meter.json`)
+  were built-in animations in v0.8.0 and were removed in v0.9.0.
 
 ## GxOled adaptations
 
@@ -35,9 +36,11 @@ https://github.com/pozitronik/steelclock-go (GPL-3.0, the same licence as GxOled
   per fixed drive, read-only, a drive that cannot be opened is skipped) instead of gopsutil's `disk` package, whose
   `init()` writes `HKLM\SYSTEM\CurrentControlSet\Services\PartMgr\EnableCounterForIoctl` when the helper starts;
   `disk_other.go` keeps gopsutil on the other platforms. gopsutil's `disk` package is not linked into the Windows helper.
-- v0.8.0, GxOled's own code: `internal/widget/gxeffects` (Fire `gx_fire`, Snowfall `gx_snow`, Pong `gx_pong`, Bounce
-  `gx_bounce`) and the profiles `gx_*.json` (the four effects; Analog / Binary clock, Matrix + Clock, Fire + Clock and
-  System Dashboard, made of the upstream widgets).
+- GxOled's own code: `internal/widget/gxeffects` and its profiles `gx_*.json` — v0.8.0: Fire `gx_fire`, Snowfall
+  `gx_snow`, Pong `gx_pong`, Bounce `gx_bounce` (`gxeffects.go`); v0.9.0: Fireworks `gx_fireworks`, Rain `gx_rain`,
+  Aquarium `gx_aquarium`, Lava Lamp `gx_lava`, Plasma `gx_plasma`, 3D Wireframe `gx_wireframe` (`scenes.go`) and the
+  self-playing games Snake `gx_snake`, Breakout `gx_breakout`, Falling Blocks `gx_blocks`, Maze `gx_maze`
+  (`games.go`), drawn with the small pen of `draw.go`. They need no data and read nothing from the PC.
 
 - `internal/bitmap/font.go`: upstream file with **two changes** - `downloadBundledFont` never downloads anything (the
   helper must not reach the network). A font name that is not a bitmap font or a Windows font falls back to Go's

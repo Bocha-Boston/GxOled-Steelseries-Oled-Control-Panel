@@ -11,7 +11,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -30,6 +30,7 @@ pub struct Runner {
     thread: Option<JoinHandle<()>>,
     error: Arc<Mutex<String>>,
     pub frames: Receiver<Arc<Bitmap>>,
+    pub live: gxoled_draw::LiveFrame,
 }
 
 /// An error that retrying will not fix (no camera, the chosen camera does not exist).
@@ -50,7 +51,7 @@ impl Runner {
         let settings = settings.clamped();
         let stop = Arc::new(AtomicBool::new(false));
         let error = Arc::new(Mutex::new(String::new()));
-        let (sender, frames) = mpsc::sync_channel(2);
+        let (sender, frames, live) = crate::sources::frame_channel();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
         let thread = {
             let stop = stop.clone();
@@ -77,7 +78,7 @@ impl Runner {
                 }
             })?
         };
-        let mut runner = Self { stop, thread: Some(thread), error, frames };
+        let mut runner = Self { stop, thread: Some(thread), error, frames, live };
         // A missing camera is reported at once; a camera that takes longer to wake up (USB) keeps opening in the
         // background, and a later failure ends the thread (`is_alive`). The settings window never waits long.
         match ready_rx.recv_timeout(Duration::from_millis(1500)) {
@@ -168,7 +169,7 @@ fn capture(
     settings: &WebcamSettings,
     turkish: bool,
     stop: &AtomicBool,
-    sender: &SyncSender<Arc<Bitmap>>,
+    sender: &crate::sources::FrameTx,
     ready: &mpsc::Sender<Result<()>>,
 ) -> Result<()> {
     let list = cameras().context(if turkish { "Kameralar listelenemedi" } else { "The cameras could not be listed" })?;
@@ -200,7 +201,7 @@ fn read_frames(
     source: &IMFMediaSource,
     settings: &WebcamSettings,
     stop: &AtomicBool,
-    sender: &SyncSender<Arc<Bitmap>>,
+    sender: &crate::sources::FrameTx,
     ready: &mpsc::Sender<Result<()>>,
 ) -> Result<()> {
     let reader = unsafe {
@@ -246,7 +247,7 @@ fn read_frames(
             continue;
         }
         let frame = gxoled_studio::process::render_frame(&rgba, width, height, &studio, 128, 64);
-        match sender.try_send(Arc::new(frame)) {
+        match sender.send(Arc::new(frame)) {
             Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
             Err(mpsc::TrySendError::Disconnected(_)) => break,
         }

@@ -10,7 +10,10 @@
 //! - **AIDA64**: the shared memory `AIDA64_SensorValues` (Preferences → External Applications);
 //! - **LibreHardwareMonitor / OpenHardwareMonitor**: the JSON of their built-in web server,
 //!   `http://127.0.0.1:8085/data.json` (Options → Remote Web Server → Run). GxOled only ever connects to this PC;
-//! - **RivaTuner Statistics Server**: the shared memory `RTSSSharedMemoryV2` (frame rate of the game in front).
+//! - **RivaTuner Statistics Server**: the shared memory `RTSSSharedMemoryV2` (frame rate of the game in front);
+//! - **MSI Afterburner** (v0.9.0): the shared memory `MAHMSharedMemory` of its hardware monitor — CPU and GPU
+//!   temperature and load, frame rate. Read together with RTSS (the same switch); Afterburner usually starts RTSS;
+//! - **Core Temp** (v0.9.0): the shared memory `CoreTempMappingObjectEx` (CPU temperature of every core).
 //!
 //! CPUID HWMonitor has no interface other programs can read; it is therefore not supported. Values nobody
 //! provides stay `None` and the OLED shows `--`.
@@ -158,6 +161,23 @@ mod hwinfo {
     pub const MAX_READINGS: u32 = 8192;
 }
 
+/// How well a HWiNFO temperature label stands for "the CPU temperature" (0 = best, `None` = not the CPU). The
+/// package / Tctl sensors of the CPU come first, then the hottest core, then the motherboard's CPU sensor.
+fn cpu_temp_rank(label: &str) -> Option<usize> {
+    const RANKED: [&str; 9] = [
+        "CPU Package",
+        "CPU (Tctl/Tdie)",
+        "Core (Tctl/Tdie)",
+        "CPU Die (average)",
+        "CPU (Tdie)",
+        "CPU (Tctl)",
+        "Core Max",
+        "CPU",
+        "CPU Temperature",
+    ];
+    RANKED.iter().position(|l| *l == label)
+}
+
 /// HWiNFO's signature: "HWiS" (the SDK compares the DWORD with a character constant, so accept both byte orders),
 /// "DEAD" when HWiNFO stopped publishing.
 fn hwinfo_signature_ok(mem: &[u8]) -> bool {
@@ -177,6 +197,7 @@ pub fn parse_hwinfo(mem: &[u8]) -> Option<Readings> {
     }
     let mut r = Readings::default();
     let mut ram_used_mb = None;
+    let mut cpu_rank = usize::MAX;
     for i in 0..count {
         let base = offset.checked_add(i.checked_mul(size)?)?;
         let Some(e) = mem.get(base..base + size) else { break };
@@ -187,13 +208,11 @@ pub fn parse_hwinfo(mem: &[u8]) -> Option<Readings> {
         let l = label.as_str();
         match kind {
             hwinfo::T_TEMP => {
-                if r.cpu_temp.is_none()
-                    && (l == "CPU Package"
-                        || l == "CPU (Tctl/Tdie)"
-                        || l == "CPU Die (average)"
-                        || l == "Core (Tctl/Tdie)")
-                {
-                    r.cpu_temp = sane(value, 1.0, 150.0);
+                if let Some(rank) = cpu_temp_rank(l).filter(|rank| *rank < cpu_rank) {
+                    if let Some(v) = sane(value, 1.0, 150.0) {
+                        r.cpu_temp = Some(v);
+                        cpu_rank = rank;
+                    }
                 } else if r.gpu_temp.is_none() && (l == "GPU Temperature" || l == "GPU Core Temperature") {
                     r.gpu_temp = sane(value, 1.0, 150.0);
                 }
@@ -261,6 +280,119 @@ pub fn parse_aida64(text: &str) -> Option<Readings> {
     // The sensor apps' "MB" are MiB; the designs show GiB, like the original (1024³ bytes).
     r.ram_used_gb = ram_used_mb.map(|mb| mb / 1024.0);
     found.then_some(r)
+}
+
+// ───────────────────────── MSI Afterburner ─────────────────────────
+
+/// Layout of `MAHMSharedMemory` (MSI Afterburner SDK, `MAHMSharedMemory.h`, version 2.0).
+mod mahm {
+    pub const SIGNATURE: &[u8; 4] = b"MHAM"; // the DWORD 'MAHM', little-endian
+    pub const OFF_HEADER_SIZE: usize = 8;
+    pub const OFF_NUM_ENTRIES: usize = 12;
+    pub const OFF_ENTRY_SIZE: usize = 16;
+    pub const HEADER_MIN: usize = 20;
+    /// szSrcName[260], szSrcUnits[260], three more strings of 260, then data (float).
+    pub const E_NAME: usize = 0;
+    pub const E_UNITS: usize = 260;
+    pub const E_DATA: usize = 5 * 260;
+    pub const ENTRY_MIN: usize = E_DATA + 4;
+    pub const MAX_ENTRIES: u32 = 1024;
+}
+
+/// The size of the shared memory from its header, so only that much is copied.
+pub fn mahm_extent(header: &[u8]) -> Option<usize> {
+    if header.get(0..4)? != mahm::SIGNATURE {
+        return None;
+    }
+    let head = u32_at(header, mahm::OFF_HEADER_SIZE)? as usize;
+    let count = u32_at(header, mahm::OFF_NUM_ENTRIES)?.min(mahm::MAX_ENTRIES) as usize;
+    let size = u32_at(header, mahm::OFF_ENTRY_SIZE)? as usize;
+    head.checked_add(count.checked_mul(size)?)
+}
+
+/// Readings from a copy of MSI Afterburner's shared memory; sources are found by their English names.
+pub fn parse_mahm(mem: &[u8]) -> Option<Readings> {
+    if mem.len() < mahm::HEADER_MIN || mem.get(0..4)? != mahm::SIGNATURE {
+        return None;
+    }
+    let head = u32_at(mem, mahm::OFF_HEADER_SIZE)? as usize;
+    let count = u32_at(mem, mahm::OFF_NUM_ENTRIES)?.min(mahm::MAX_ENTRIES) as usize;
+    let size = u32_at(mem, mahm::OFF_ENTRY_SIZE)? as usize;
+    if size < mahm::ENTRY_MIN {
+        return None;
+    }
+    let mut r = Readings::default();
+    let mut core_max: Option<f32> = None;
+    for i in 0..count {
+        let base = head.checked_add(i.checked_mul(size)?)?;
+        let Some(e) = mem.get(base..base + size) else { break };
+        let name = cstr(&e[mahm::E_NAME..mahm::E_NAME + 260]);
+        let units = cstr(&e[mahm::E_UNITS..mahm::E_UNITS + 260]);
+        let raw = f32::from_le_bytes(e[mahm::E_DATA..mahm::E_DATA + 4].try_into().ok()?) as f64;
+        // Afterburner marks "no data" with FLT_MAX; Fahrenheit is a display choice of the user.
+        let celsius = if units.ends_with('F') { (raw - 32.0) / 1.8 } else { raw };
+        match name.as_str() {
+            "CPU temperature" => r.cpu_temp = r.cpu_temp.or(sane(celsius, 1.0, 150.0)),
+            "GPU temperature" => r.gpu_temp = r.gpu_temp.or(sane(celsius, 1.0, 150.0)),
+            "CPU usage" => r.cpu_load = r.cpu_load.or(sane(raw, 0.0, 100.0)),
+            "GPU usage" => r.gpu_load = r.gpu_load.or(sane(raw, 0.0, 100.0)),
+            "Framerate" => r.fps = r.fps.or(sane(raw, 0.5, 5000.0)),
+            n if n.starts_with("CPU") && n.ends_with(" temperature") && n[3..n.len() - 12].parse::<u32>().is_ok() => {
+                // Per-core sensors ("CPU1 temperature" …): the hottest, if there is no package value.
+                if let Some(v) = sane(celsius, 1.0, 150.0) {
+                    core_max = Some(core_max.map_or(v, |m| m.max(v)));
+                }
+            }
+            _ => {}
+        }
+    }
+    r.cpu_temp = r.cpu_temp.or(core_max);
+    Some(r)
+}
+
+// ───────────────────────── Core Temp ─────────────────────────
+
+/// Layout of `CoreTempMappingObjectEx` (Core Temp SDK, `CoreTempSharedDataEx`, 4-byte alignment).
+mod coretemp {
+    pub const OFF_TJMAX: usize = 1024;
+    pub const OFF_CORE_COUNT: usize = 1536;
+    pub const OFF_CPU_COUNT: usize = 1540;
+    pub const OFF_TEMP: usize = 1544;
+    pub const OFF_FAHRENHEIT: usize = 2684;
+    pub const OFF_DELTA: usize = 2685;
+    /// The original structure ends here; version 2 adds TDP and power behind it.
+    pub const SIZE: usize = 2688;
+}
+
+/// The CPU temperature from a copy of Core Temp's shared memory: the hottest core.
+pub fn parse_coretemp(mem: &[u8]) -> Option<Readings> {
+    if mem.len() < coretemp::SIZE {
+        return None;
+    }
+    let cores = u32_at(mem, coretemp::OFF_CORE_COUNT)? as usize;
+    let cpus = u32_at(mem, coretemp::OFF_CPU_COUNT)? as usize;
+    let fahrenheit = mem[coretemp::OFF_FAHRENHEIT] != 0;
+    let delta = mem[coretemp::OFF_DELTA] != 0;
+    let mut hottest: Option<f32> = None;
+    for cpu in 0..cpus.min(128) {
+        let tjmax = u32_at(mem, coretemp::OFF_TJMAX + 4 * cpu)? as f64;
+        for core in 0..cores.min(256) {
+            let i = cpu * cores + core;
+            if i >= 256 {
+                break;
+            }
+            let b = coretemp::OFF_TEMP + 4 * i;
+            let raw = f32::from_le_bytes(mem[b..b + 4].try_into().ok()?) as f64;
+            let mut t = if delta { tjmax - raw } else { raw };
+            if fahrenheit {
+                t = (t - 32.0) / 1.8;
+            }
+            if let Some(v) = sane(t, 1.0, 150.0) {
+                hottest = Some(hottest.map_or(v, |h| h.max(v)));
+            }
+        }
+    }
+    hottest.map(|t| Readings { cpu_temp: Some(t), ..Readings::default() })
 }
 
 // ───────────────────────── LibreHardwareMonitor ─────────────────────────
@@ -775,8 +907,21 @@ mod win {
                     });
                 }
             }
+            if s.rtss {
+                if let Some(r) = read_mapping("MAHMSharedMemory", 4 << 20, Some(mahm_extent)).and_then(|m| parse_mahm(&m)) {
+                    apps.push(r);
+                }
+            }
+            if s.coretemp {
+                if let Some(r) = read_mapping("CoreTempMappingObjectEx", coretemp::SIZE, None).and_then(|m| parse_coretemp(&m)) {
+                    apps.push(r);
+                }
+            }
             if s.hwinfo {
-                if let Some(r) = read_mapping("Global\\HWiNFO_SENS_SM2", 16 << 20, None).and_then(|m| parse_hwinfo(&m)) {
+                // HWiNFO started without administrator rights publishes in the session, not in Global\.
+                let mem = read_mapping("Global\\HWiNFO_SENS_SM2", 16 << 20, None)
+                    .or_else(|| read_mapping("HWiNFO_SENS_SM2", 16 << 20, None));
+                if let Some(r) = mem.and_then(|m| parse_hwinfo(&m)) {
                     apps.push(r);
                 }
             }
@@ -874,6 +1019,92 @@ mod tests {
         mem[0..4].copy_from_slice(b"HWiS");
         put(&mut mem, 40, 1_000_000);
         assert!(parse_hwinfo(&mem).is_some());
+    }
+
+    #[test]
+    fn hwinfo_prefers_the_package_temperature_whatever_the_order() {
+        assert!(cpu_temp_rank("CPU Package") < cpu_temp_rank("Core Max"));
+        assert!(cpu_temp_rank("Core Max") < cpu_temp_rank("CPU"));
+        assert_eq!(cpu_temp_rank("GPU Temperature"), None);
+        assert_eq!(cpu_temp_rank("CPU Package Power"), None);
+    }
+
+    fn mahm_memory(rows: &[(&str, &str, f32)]) -> Vec<u8> {
+        let (head, size) = (32usize, 1324usize);
+        let mut mem = vec![0u8; head + size * rows.len()];
+        mem[0..4].copy_from_slice(b"MHAM");
+        put(&mut mem, 4, 0x0002_0000);
+        put(&mut mem, 8, head as u32);
+        put(&mut mem, 12, rows.len() as u32);
+        put(&mut mem, 16, size as u32);
+        for (i, (name, units, value)) in rows.iter().enumerate() {
+            let b = head + i * size;
+            mem[b..b + name.len()].copy_from_slice(name.as_bytes());
+            mem[b + 260..b + 260 + units.len()].copy_from_slice(units.as_bytes());
+            mem[b + 1300..b + 1304].copy_from_slice(&value.to_le_bytes());
+        }
+        mem
+    }
+
+    #[test]
+    fn afterburner_readings_are_found_by_name() {
+        let mem = mahm_memory(&[
+            ("GPU temperature", "C", 61.0),
+            ("CPU1 temperature", "C", 58.0),
+            ("CPU2 temperature", "C", 63.0),
+            ("CPU temperature", "C", 55.0),
+            ("CPU usage", "%", 37.0),
+            ("Framerate", "FPS", 144.0),
+            ("GPU usage", "%", f32::MAX),
+        ]);
+        assert_eq!(mahm_extent(&mem[..64]), Some(mem.len()));
+        let r = parse_mahm(&mem).unwrap();
+        assert_eq!((r.cpu_temp, r.gpu_temp, r.cpu_load, r.fps), (Some(55.0), Some(61.0), Some(37.0), Some(144.0)));
+        assert_eq!(r.gpu_load, None, "FLT_MAX means no data");
+        // Without a package value the hottest core counts; Fahrenheit is converted.
+        let mem = mahm_memory(&[("CPU1 temperature", "F", 140.0), ("CPU2 temperature", "F", 149.0)]);
+        assert_eq!(parse_mahm(&mem).unwrap().cpu_temp, Some(65.0));
+        let mut dead = mem.clone();
+        dead[0..4].copy_from_slice(&0xDEADu32.to_le_bytes());
+        assert_eq!(parse_mahm(&dead), None);
+        assert_eq!(mahm_extent(&dead), None);
+        // A count beyond the copy is not read past its end.
+        let mut short = mahm_memory(&[("CPU temperature", "C", 50.0)]);
+        put(&mut short, 12, 900);
+        assert_eq!(parse_mahm(&short).unwrap().cpu_temp, Some(50.0));
+    }
+
+    #[test]
+    fn core_temp_gives_the_hottest_core() {
+        let mut mem = vec![0u8; 3200];
+        put(&mut mem, coretemp::OFF_CORE_COUNT, 4);
+        put(&mut mem, coretemp::OFF_CPU_COUNT, 1);
+        put(&mut mem, coretemp::OFF_TJMAX, 100);
+        for (i, t) in [48.0f32, 61.0, 55.0, 52.0].iter().enumerate() {
+            let b = coretemp::OFF_TEMP + 4 * i;
+            mem[b..b + 4].copy_from_slice(&t.to_le_bytes());
+        }
+        assert_eq!(parse_coretemp(&mem).unwrap().cpu_temp, Some(61.0));
+        // "Distance to TjMax": 100 - 39 = 61.
+        mem[coretemp::OFF_DELTA] = 1;
+        for (i, t) in [52.0f32, 39.0, 45.0, 48.0].iter().enumerate() {
+            let b = coretemp::OFF_TEMP + 4 * i;
+            mem[b..b + 4].copy_from_slice(&t.to_le_bytes());
+        }
+        assert_eq!(parse_coretemp(&mem).unwrap().cpu_temp, Some(61.0));
+        mem[coretemp::OFF_DELTA] = 0;
+        mem[coretemp::OFF_FAHRENHEIT] = 1;
+        for (i, t) in [140.0f32, 149.0, 0.0, 0.0].iter().enumerate() {
+            let b = coretemp::OFF_TEMP + 4 * i;
+            mem[b..b + 4].copy_from_slice(&t.to_le_bytes());
+        }
+        assert_eq!(parse_coretemp(&mem).unwrap().cpu_temp, Some(65.0));
+        // Absurd counts read only what is there; nothing valid is no reading.
+        put(&mut mem, coretemp::OFF_CORE_COUNT, u32::MAX);
+        put(&mut mem, coretemp::OFF_CPU_COUNT, u32::MAX);
+        parse_coretemp(&mem);
+        assert_eq!(parse_coretemp(&vec![0u8; 3200]), None);
+        assert_eq!(parse_coretemp(&mem[..100]), None);
     }
 
     #[test]

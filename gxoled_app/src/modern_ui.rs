@@ -167,6 +167,7 @@ fn snapshot(c: &Config) -> Snapshot {
         Some(super::widgets::WidgetKind::WebcamMirror) => checked.push(ids::WIDGET_WEBCAM_ON),
         Some(super::widgets::WidgetKind::SystemMonitor) => checked.push(ids::WIDGET_MONITOR_ON),
         Some(super::widgets::WidgetKind::Calculator) => checked.push(ids::WIDGET_CALC_ON),
+        Some(super::widgets::WidgetKind::Volume) => checked.push(ids::WIDGET_VOLUME_ON),
         None => {}
     }
     checked.extend(super::widgets::ui::checked_ids(&c.screen_mirror, &c.webcam_mirror, &c.monitor, &c.calculator));
@@ -313,7 +314,23 @@ pub fn init(tx: Sender<MenuEvent>, config: &Config) {
             editor: None,
         });
     });
-    modern_window::install(modern_window::Hooks { on_event, on_first_paint });
+    modern_window::install(modern_window::Hooks { on_event, on_first_paint, on_modal_tick });
+}
+
+static FRAME_TAP: std::sync::OnceLock<gxoled_draw::FrameTap> = std::sync::OnceLock::new();
+
+pub fn set_frame_tap(tap: gxoled_draw::FrameTap) {
+    let _ = FRAME_TAP.set(tap);
+}
+
+/// The window is being dragged or sized: keep the OLED mirror moving from the render thread's frames.
+fn on_modal_tick(kind: Kind) {
+    if kind != Kind::Settings {
+        return;
+    }
+    if let Some(frame) = FRAME_TAP.get().and_then(|tap| tap.latest(std::time::Duration::from_millis(1500))) {
+        preview(&frame, true);
+    }
 }
 
 fn marker_path() -> Option<PathBuf> {
@@ -632,6 +649,7 @@ fn menu_event_for(id: u32) -> Option<MenuEvent> {
         ids::WIDGET_WEBCAM => MenuEvent::ToggleWidget(super::widgets::WidgetKind::WebcamMirror),
         ids::WIDGET_MONITOR => MenuEvent::ToggleWidget(super::widgets::WidgetKind::SystemMonitor),
         ids::WIDGET_CALC => MenuEvent::ToggleWidget(super::widgets::WidgetKind::Calculator),
+        ids::WIDGET_VOLUME => MenuEvent::ToggleWidget(super::widgets::WidgetKind::Volume),
         // The keypad's one parenthesis key opens or closes ('p', see `native::calc_key_of`).
         id if ids::calc_key(id) == Some('(') => MenuEvent::CalcKey('p'),
         id if ids::calc_key(id).is_some() => MenuEvent::CalcKey(ids::calc_key(id).unwrap_or('C')),

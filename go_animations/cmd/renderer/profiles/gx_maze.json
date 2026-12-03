@@ -1,0 +1,21 @@
+{
+  "config_name": "Maze",
+  "refresh_rate_ms": 30,
+  "display": {
+    "width": 128,
+    "height": 64,
+    "background": 0
+  },
+  "widgets": [
+    {
+      "type": "gx_maze",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "w": 128,
+        "h": 64,
+        "z": 0
+      }
+    }
+  ]
+}

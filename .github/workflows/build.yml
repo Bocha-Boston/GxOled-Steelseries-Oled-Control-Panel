@@ -94,8 +94,8 @@ jobs:
         working-directory: go_animations
         run: |
           $names = @('matrix', 'hyperspace', 'starwars', 'life', 'hacker', 'fire', 'snow', 'pong', 'bounce',
-            'matrix_clock', 'fire_clock', 'clock', 'clock_analog', 'clock_binary', 'dashboard', 'cpu', 'memory', 'gpu',
-            'disk', 'network', 'battery', 'keyboard', 'volume', 'volume_meter', 'visualizer')
+            'fireworks', 'snake', 'breakout', 'blocks', 'plasma', 'wireframe', 'rain', 'lava', 'maze', 'aquarium',
+            'visualizer')
           foreach ($name in $names) {
             $out = "$env:RUNNER_TEMP/$name.bin"
             $p = Start-Process -FilePath ./gxoled-animations.exe -ArgumentList @('--animation', $name, '--frames', '5') -RedirectStandardOutput $out -RedirectStandardError "$out.err" -NoNewWindow -Wait -PassThru

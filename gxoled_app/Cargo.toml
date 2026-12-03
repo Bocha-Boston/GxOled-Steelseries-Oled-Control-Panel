@@ -31,6 +31,11 @@ windows = { version = "0.62.2", features = [
     # Webcam Mirror (webcam.rs)
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
+    # Volume widget (audio.rs): IMMDevice::Activate needs the PROPVARIANT features
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
 ] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

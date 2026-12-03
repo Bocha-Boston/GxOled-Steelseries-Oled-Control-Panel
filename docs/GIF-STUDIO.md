@@ -16,6 +16,8 @@ GxOled comes with a 256 × 256, 72-frame "space cat" GIF. When no GIF of yours i
 On the very first start of GxOled, and when GxOled starts after **7 days or more** without running, the GIF (the
 sample or yours) also plays **on the OLED** by itself — unless an animation or a widget is chosen, which is never
 overruled. Any other start keeps the OLED as you left it. Adding your own GIF replaces the sample in GIF Studio.
+The small red trash can above the source preview (v0.9.0; a *Remove* button in the library card in v0.8.0) removes your
+GIF again — it stops if it plays on the OLED — and puts the sample back, paused and with *Cover*.
 
 ## Using it
 

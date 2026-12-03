@@ -281,6 +281,18 @@ impl<'a> Ctx<'a> {
         self.focus_ring(id, r, 11.0);
     }
 
+    /// A small square button with a red icon only (delete / remove actions).
+    pub fn danger_icon_button(&mut self, r: Rect, id: u32, icon: &str) {
+        let p = self.p;
+        let (fg, tile) = Tone::Red.colors(p.dark);
+        let active = self.hovered(id) || self.pressed(id);
+        self.sc.rect_border(r, 8.0, tile, if active { fg } else { tile }, 1.0);
+        let size = (r.w.min(r.h) * 0.6).round();
+        self.sc.icon(icon, r.cx() - size / 2.0, r.cy() - size / 2.0, size, fg, 2.0);
+        self.sc.hit(r, id, HitKind::Click, true);
+        self.focus_ring(id, r, 8.0);
+    }
+
     // ───────────────────────── small pieces ─────────────────────────
 
     pub fn badge(&mut self, right: f32, cy: f32, label: &str) {

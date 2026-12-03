@@ -22,6 +22,8 @@ pub struct Runner {
     diagnostics: Option<JoinHandle<()>>,
     first_diagnostic: Arc<Mutex<String>>,
     pub frames: Receiver<Arc<Bitmap>>,
+    /// The newest frame, for the render thread (`DrawLayer::Live`).
+    pub live: gxoled_draw::LiveFrame,
 }
 fn executable() -> Result<PathBuf> {
     // One extraction at a time (tests start helpers in parallel; a second writer must not delete the copy a first
@@ -151,20 +153,19 @@ impl Runner {
                 }
             })
         });
-        let (sender, frames)=mpsc::sync_channel(2);
+        let (sender, frames, live) = crate::sources::frame_channel();
         let reader=thread::spawn(move || {
             let mut buf=[0u8;1024];
             while stdout.read_exact(&mut buf).is_ok() {
                 // The original SteelClock ImageToBytes uses MSB-first packed rows. A full channel drops the frame:
                 // the newest picture matters, a slow consumer never makes the helper wait.
-                let bitmap = decode_frame(&buf);
-                match sender.try_send(Arc::new(bitmap)) {
+                match sender.send(Arc::new(decode_frame(&buf))) {
                     Ok(()) | Err(mpsc::TrySendError::Full(_)) => {},
                     Err(mpsc::TrySendError::Disconnected(_)) => break,
                 }
             }
         });
-        Ok(Self { child, reader:Some(reader), diagnostics, first_diagnostic, frames })
+        Ok(Self { child, reader:Some(reader), diagnostics, first_diagnostic, frames, live })
     }
 
     /// `false` once the helper has exited by itself: a profile it rejects or cannot handle, a crash, or a virus

@@ -18,7 +18,15 @@ pub struct Calculator {
     last_expr: Option<String>,
     last_result: Option<f64>,
     open_parens: i32,
+    /// The result a new calculation continues from: as shown (and typed into `expr`) and its exact value, so
+    /// "1 ÷ 3 = × 3 =" gives 1, not 0.9999999999.
+    carry: Option<(String, f64)>,
+    /// The carry that went with `last_expr` (for "=" again).
+    last_carry: Option<(String, f64)>,
 }
+
+/// Characters the big line shows; results are rounded (or written as 1.2345678e15) to fit.
+pub const DIGITS: usize = 12;
 
 impl Default for Calculator {
     fn default() -> Self {
@@ -71,6 +79,8 @@ impl Calculator {
             last_expr: None,
             last_result: None,
             open_parens: 0,
+            carry: None,
+            last_carry: None,
         }
     }
 
@@ -140,7 +150,7 @@ impl Calculator {
             self.new_entry = false;
         } else if self.current == "0" {
             self.current = d.to_string();
-        } else if self.current.len() < 16 {
+        } else if self.current.len() < DIGITS {
             self.current.push(d);
         }
     }
@@ -153,7 +163,7 @@ impl Calculator {
             self.current = "0".to_string();
             self.new_entry = false;
         }
-        if !self.current.contains('.') {
+        if !self.current.contains('.') && self.current.len() < DIGITS {
             self.current.push('.');
         }
     }
@@ -163,9 +173,11 @@ impl Calculator {
             return;
         }
         if self.just_evaluated {
-            let f = fmt(self.last_result.unwrap_or(0.0));
+            let v = self.last_result.unwrap_or(0.0);
+            let f = fmt(v);
             self.expr = f.clone();
-            self.current = f;
+            self.current = f.clone();
+            self.carry = Some((f, v));
             self.history.clear();
             self.just_evaluated = false;
         }
@@ -198,6 +210,10 @@ impl Calculator {
             self.expr.push('(');
             self.open_parens += 1;
         } else if self.open_parens > 0 {
+            // ")" right after an operator or "(" would only make a syntax error.
+            if self.new_entry && self.expr.ends_with(['+', '-', '*', '/', '(']) {
+                return;
+            }
             if !self.new_entry {
                 self.expr.push_str(&self.current);
                 self.new_entry = true;
@@ -215,7 +231,7 @@ impl Calculator {
         if self.just_evaluated {
             // "=" again repeats the last expression.
             if let Some(le) = self.last_expr.clone() {
-                match safe_eval(&le) {
+                match eval_with(&le, self.last_carry.as_ref()) {
                     Ok(v) => {
                         self.last_result = Some(v);
                         self.current = fmt(v);
@@ -230,6 +246,10 @@ impl Calculator {
             self.expr.push_str(&self.current);
             self.new_entry = true;
         }
+        // "2 + =" means 2: an operator with nothing after it is dropped.
+        while self.expr.ends_with(['+', '-', '*', '/']) && self.expr.len() > 1 {
+            self.expr.pop();
+        }
         for _ in 0..self.open_parens {
             self.expr.push(')');
         }
@@ -239,10 +259,11 @@ impl Calculator {
             self.just_evaluated = true;
             return;
         }
-        match safe_eval(&self.expr) {
+        match eval_with(&self.expr, self.carry.as_ref()) {
             Ok(v) => {
                 self.history = format!("{} =", self.expr);
                 self.last_expr = Some(self.expr.clone());
+                self.last_carry = self.carry.take();
                 self.last_result = Some(v);
                 self.current = fmt(v);
                 self.just_evaluated = true;
@@ -296,28 +317,26 @@ impl Calculator {
     pub fn render(&self, comma: bool) -> Bitmap {
         let sep = |s: &str| if comma { s.replace('.', ",") } else { s.to_string() };
         let mut c = Bitmap::new(128, 40, false);
+        // Everything stays 4 px from the sides: the OLED pixel shift moves frames up to 4 px.
         // Inverted CALC badge.
-        c.fill_rounded_rect(1, 2, 22, 9, true);
-        PIX5.draw(&mut c, 12, 4, "CALC", Align::Center, false);
+        c.fill_rounded_rect(4, 2, 22, 9, true);
+        PIX5.draw(&mut c, 15, 4, "CALC", Align::Center, false);
         let top = self.top_line();
         if !top.is_empty() {
             let mut shown = sep(top);
-            while PIX5.width(&shown) > 128 - 28 && shown.chars().count() > 1 {
+            while PIX5.width(&shown) > 123 - 30 && shown.chars().count() > 1 {
                 shown.remove(0);
             }
-            PIX5.draw_clipped(&mut c, 126, 4, &shown, Align::Right, true, Clip::new(25, 0, 103, 14));
+            PIX5.draw_clipped(&mut c, 123, 4, &shown, Align::Right, true, Clip::new(30, 0, 94, 14));
         }
-        c.hline(0, 127, 13, true);
+        c.hline(4, 123, 13, true);
         match &self.error {
             Some(err) => {
-                SANS9.draw(&mut c, 125, 23, err, Align::Right, true);
+                SANS9.draw(&mut c, 122, 23, err, Align::Right, true);
             }
             None => {
-                let mut num = sep(&self.current);
-                while PIX5.width(&num) * 2 > 128 - 6 && num.chars().count() > 1 {
-                    num.remove(0);
-                }
-                PIX5.draw_double(&mut c, 125, 22, &num, Align::Right, true);
+                let num = sep(&self.current).replace('e', "E");
+                PIX5.draw_double(&mut c, 122, 22, &num, Align::Right, true);
             }
         }
         let mut screen = Bitmap::new(128, 64, false);
@@ -326,20 +345,55 @@ impl Calculator {
     }
 }
 
-/// Integers without decimals; others with up to 8 decimals, trailing zeros removed.
+/// A result as the big line shows it, in at most [`DIGITS`] characters: plain and rounded when the integer part
+/// fits, else like 1.2345679e15. The text can be typed on (the tokenizer reads the exponent).
 fn fmt(v: f64) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e14 {
-        format!("{}", v as i64)
-    } else {
-        let s = format!("{v:.8}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    if v == 0.0 || !v.is_finite() {
+        return "0".to_string();
     }
+    let a = v.abs();
+    let room = DIGITS - usize::from(v < 0.0);
+    let int_digits = if a < 1.0 { 1 } else { a.log10().floor() as usize + 1 };
+    if int_digits <= room && a >= 1e-6 {
+        let decimals = room.saturating_sub(int_digits + 1).min(10);
+        let s = format!("{v:.decimals$}");
+        let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+        if s.len() <= DIGITS && s != "0" && s != "-0" {
+            return s;
+        }
+    }
+    for precision in (0..=8).rev() {
+        let s = format!("{v:.precision$e}");
+        let (mantissa, exponent) = s.split_once('e').unwrap_or((&s, "0"));
+        let mantissa = if mantissa.contains('.') { mantissa.trim_end_matches('0').trim_end_matches('.') } else { mantissa };
+        let out = format!("{mantissa}e{exponent}");
+        if out.len() <= DIGITS {
+            return out;
+        }
+    }
+    format!("{v:e}")
 }
 
+/// Evaluate `expr`; a leading number that is the shown text of `carry` counts with the carry's exact value.
+fn eval_with(expr: &str, carry: Option<&(String, f64)>) -> Result<f64, &'static str> {
+    let mut tokens = tokenize(expr)?;
+    let carried = carry.filter(|(text, _)| {
+        expr.starts_with(text.as_str()) && !expr[text.len()..].starts_with(|c: char| c.is_ascii_digit() || c == '.')
+    });
+    if let (Some((_, exact)), Some(Tok::Num(n))) = (carried, tokens.first_mut()) {
+        *n = *exact;
+    }
+    eval_tokens(&tokens)
+}
+
+#[cfg(test)]
 fn safe_eval(expr: &str) -> Result<f64, &'static str> {
-    let tokens = tokenize(expr)?;
+    eval_tokens(&tokenize(expr)?)
+}
+
+fn eval_tokens(tokens: &[Tok]) -> Result<f64, &'static str> {
     let mut pos = 0usize;
-    let res = parse_expr(&tokens, &mut pos, 0)?;
+    let res = parse_expr(tokens, &mut pos, 0)?;
     if pos < tokens.len() {
         return Err("SYNTAX");
     }
@@ -383,6 +437,17 @@ fn tokenize(expr: &str) -> Result<Vec<Tok>, &'static str> {
                 while i < chars.len() && (chars[i].is_ascii_digit() || (chars[i] == '.' && !dot)) {
                     dot |= chars[i] == '.';
                     i += 1;
+                }
+                // An exponent as `fmt` writes it ("1.5e15", "2e-9"); keys cannot type one.
+                if chars.get(i) == Some(&'e') {
+                    let mut j = i + 1;
+                    if chars.get(j) == Some(&'-') {
+                        j += 1;
+                    }
+                    let digits = chars[j.min(chars.len())..].iter().take_while(|c| c.is_ascii_digit()).count();
+                    if digits > 0 && digits <= 3 {
+                        i = j + digits;
+                    }
                 }
                 let s: String = chars[start..i].iter().collect();
                 out.push(Tok::Num(s.parse().map_err(|_| "ERROR")?));
@@ -519,12 +584,66 @@ mod tests {
     fn hostile_input_is_bounded() {
         assert_eq!(safe_eval(&"(".repeat(10_000)), Err("SYNTAX"));
         assert_eq!(safe_eval(&"-".repeat(10_000)), Err("SYNTAX"));
-        assert!(safe_eval("1e5").is_err(), "only digits, points and the four operators");
+        assert!(safe_eval("1x5").is_err(), "only digits, points and the four operators");
+        assert!(safe_eval("1e").is_err() && safe_eval("1e1234").is_err());
         let mut c = Calculator::new();
         for _ in 0..100 {
             c.press(Key::Digit(9));
         }
-        assert_eq!(c.display().len(), 16, "at most 16 digits");
+        assert_eq!(c.display().len(), DIGITS, "at most what the screen shows");
+    }
+
+    #[test]
+    fn results_fit_the_screen_without_losing_their_first_digits() {
+        // v0.8.0 cut the front off: 99999999 × 99999999 showed as "99800000001".
+        assert_eq!(typed("99999999*99999999=").display(), "9.9999998e15");
+        assert_eq!(typed("1/3=").display(), "0.3333333333");
+        assert_eq!(typed("2/3=").display(), "0.6666666667");
+        assert_eq!(typed("0.1+0.2=").display(), "0.3");
+        assert_eq!(typed("123456789012=").display(), "123456789012");
+        assert_eq!(typed("1/1000000000=").display(), "1e-9");
+        assert_eq!(typed("0-5*3=").display(), "-15");
+        for keys in ["99999999*99999999*99999999*99999999=", "1/7=", "123456.789*1000=", "0.000001234*1="] {
+            let shown = typed(keys).display().to_owned();
+            assert!(shown.len() <= DIGITS, "{keys} -> {shown}");
+            let back = safe_eval(&shown).unwrap();
+            let exact = safe_eval(keys.trim_end_matches('=')).unwrap();
+            assert!(((back - exact) / exact).abs() < 1e-6, "{keys}: {shown}");
+        }
+        // Every result fits the big line of the screen, 4 px from both sides.
+        for keys in ["0-99999999*99999999=", "0-1/3=", "0-1/7000000000="] {
+            let b = typed(keys).render(true);
+            for y in 0..64 {
+                for x in (0..4).chain(124..128) {
+                    assert!(!b.data[y * 128 + x], "{keys}: pixel at {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn going_on_from_a_result_keeps_its_exact_value() {
+        let mut c = typed("1/3=");
+        for k in "*3=".chars() {
+            c.press(Key::from_char(k).unwrap());
+        }
+        assert_eq!(c.display(), "1");
+        c.press(Key::Equals);
+        assert_eq!(c.display(), "1", "= again repeats with the same exact value");
+        // A big result can be calculated on.
+        let mut c = typed("99999999*99999999=");
+        for k in "/99999999=".chars() {
+            c.press(Key::from_char(k).unwrap());
+        }
+        assert_eq!(c.display(), "99999999");
+    }
+
+    #[test]
+    fn stray_operators_and_parentheses_do_not_make_errors() {
+        assert_eq!(typed("2+=").display(), "2");
+        assert_eq!(typed("2*(3+)=").display(), "6", "a ) after an operator is ignored, = closes");
+        assert_eq!(typed("(2+3)(4)=").display(), "20");
+        assert_eq!(typed("-5=").display(), "-5");
     }
 
     #[test]

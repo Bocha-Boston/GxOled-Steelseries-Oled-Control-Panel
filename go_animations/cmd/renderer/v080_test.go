@@ -17,7 +17,7 @@ import (
 	"github.com/pozitronik/steelclock-go/internal/widget"
 )
 
-// Every built-in name runs and produces frames (v0.8.0 adds GxOled effects, SteelClock presets and combinations).
+// Every built-in name runs and produces frames.
 func TestEveryBuiltInRuns(t *testing.T) {
 	for name, b := range builtins {
 		if b.capture || b.file == "" {
@@ -111,20 +111,6 @@ func TestFitToScreen(t *testing.T) {
 	exact := image.NewGray(image.Rect(0, 0, displayWidth, displayHeight))
 	if fitToScreen(exact, screen, 0) != image.Image(exact) {
 		t.Fatal("a 128x64 frame is passed through")
-	}
-}
-
-func TestPresetsAreTheUpstreamProfilesUnchanged(t *testing.T) {
-	// clock.json, cpu.json, ... are SteelClock's 128x64 profiles as published (see UPSTREAM.md); they must keep
-	// their config_name so GxOled can list them.
-	for _, name := range []string{"clock", "cpu", "memory", "disk", "network", "gpu", "battery", "keyboard", "volume", "volume_meter"} {
-		data, err := profiles.ReadFile("profiles/" + builtins[name].file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(data), `"config_name"`) {
-			t.Fatalf("%s has no config_name", name)
-		}
 	}
 }
 

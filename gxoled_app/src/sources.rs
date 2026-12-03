@@ -1,5 +1,6 @@
 //! Frame sources that run outside the render thread and hand over whole 128 × 64 frames: the Go helper (SteelClock
-//! animations, the audio visualizer, the screen mirror), the webcam, and GxOled's own System Monitor and Calculator. At most one runs at a time; which one is
+//! animations, the audio visualizer, the screen mirror), the webcam, and GxOled's own System Monitor, Calculator and
+//! Volume. At most one runs at a time; which one is
 //! decided from the settings by [`desired`] and the main loop starts / replaces / stops it accordingly.
 #![cfg(target_os = "windows")]
 
@@ -7,8 +8,33 @@ use crate::{
     Config, GoAnimation, go_bridge, native, webcam,
     widgets::{CalculatorSettings, MonitorSettings, ScreenMirrorSettings, WebcamSettings, WidgetKind},
 };
+use gxoled_draw::LiveFrame;
 use gxoled_lib::Bitmap;
-use std::sync::{Arc, mpsc::Receiver};
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver, SyncSender, TrySendError},
+};
+
+/// The sending end of a source's frames: a short channel for the main loop and the newest frame for the render
+/// thread (`DrawLayer::Live`), which keeps the OLED moving while the main loop waits in a window loop.
+pub struct FrameTx {
+    tx: SyncSender<Arc<Bitmap>>,
+    live: LiveFrame,
+}
+
+impl FrameTx {
+    /// A full channel drops the frame for the main loop only; the render thread always gets it.
+    pub fn send(&self, frame: Arc<Bitmap>) -> Result<(), TrySendError<Arc<Bitmap>>> {
+        self.live.set(frame.clone());
+        self.tx.try_send(frame)
+    }
+}
+
+pub fn frame_channel() -> (FrameTx, Receiver<Arc<Bitmap>>, LiveFrame) {
+    let (tx, rx) = mpsc::sync_channel(2);
+    let live = LiveFrame::default();
+    (FrameTx { tx, live: live.clone() }, rx, live)
+}
 
 /// What should be producing frames.
 #[derive(Clone, PartialEq, Debug)]
@@ -24,6 +50,8 @@ pub enum Source {
     /// The keyboard settings that need a restart (the Ctrl+Insert hot key does not: it lives in the main loop) and
     /// the decimal comma (Turkish).
     Calculator(CalculatorSettings, bool),
+    /// Turkish texts.
+    Volume(bool),
 }
 
 impl Source {
@@ -36,7 +64,13 @@ impl Source {
             Source::Webcam(_) => if turkish { "Webcam yansıtma" } else { "Webcam Mirror" },
             Source::Monitor(_) => if turkish { "Sistem monitörü" } else { "System Monitor" },
             Source::Calculator(..) => if turkish { "Hesap makinesi" } else { "Calculator" },
+            Source::Volume(_) => if turkish { "Ses seviyesi" } else { "Volume" },
         }
+    }
+
+    /// A source of the Widgets page.
+    pub fn is_widget(&self) -> bool {
+        !matches!(self, Source::Animation(..) | Source::Visualizer)
     }
 }
 
@@ -52,6 +86,7 @@ pub fn desired(config: &Config, visualizer: bool) -> Option<Source> {
                 CalculatorSettings { hotkey: false, ..config.calculator },
                 config.language == crate::ConfigLanguage::Turkish,
             ),
+            WidgetKind::Volume => Source::Volume(config.language == crate::ConfigLanguage::Turkish),
         });
     }
     if let Some(animation) = config.go_animation {
@@ -91,6 +126,7 @@ impl Feed {
             }),
             Source::Monitor(settings) => native::Runner::monitor(*settings).map(Feed::Native).map_err(transient),
             Source::Calculator(settings, comma) => native::Runner::calculator(*settings, *comma).map(Feed::Native).map_err(transient),
+            Source::Volume(turkish) => native::Runner::volume(*turkish).map(Feed::Native).map_err(transient),
         }
     }
 
@@ -107,6 +143,14 @@ impl Feed {
             Feed::Go(runner) => runner.diagnostic(),
             Feed::Webcam(runner) => runner.diagnostic(),
             Feed::Native(runner) => runner.diagnostic(),
+        }
+    }
+
+    pub fn live(&self) -> LiveFrame {
+        match self {
+            Feed::Go(runner) => runner.live.clone(),
+            Feed::Webcam(runner) => runner.live.clone(),
+            Feed::Native(runner) => runner.live.clone(),
         }
     }
 
@@ -147,6 +191,10 @@ mod tests {
         assert_eq!(desired(&c, true), before);
         c.calculator.capture_numpad = !c.calculator.capture_numpad;
         assert_ne!(desired(&c, true), before);
+        c.widget = Some(WidgetKind::Volume);
+        assert_eq!(desired(&c, true), Some(Source::Volume(false)));
+        assert!(Source::Volume(false).is_widget() && Source::Monitor(c.monitor).is_widget());
+        assert!(!Source::Visualizer.is_widget() && !Source::Animation(GoAnimation::Fire, None).is_widget());
         c.language = crate::ConfigLanguage::Turkish;
         assert!(matches!(desired(&c, true), Some(Source::Calculator(_, true))));
     }

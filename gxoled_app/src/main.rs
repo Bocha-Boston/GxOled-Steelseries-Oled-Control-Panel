@@ -27,6 +27,8 @@ mod profiles;
 mod native;
 #[cfg(target_os = "windows")]
 mod calc_input;
+#[cfg(target_os = "windows")]
+mod audio;
 
 use chrono::{DateTime, Local, TimeDelta, Timelike};
 use gxoled_draw::{ClockStyle as DrawClockStyle, DrawDevice, DrawEvent, DrawLayer, LayerId, ShiftMode, TextRenderer, bitmap_from_memory};
@@ -91,14 +93,15 @@ enum ConfigClockStyle {
     AnalogRound,
     AnalogSquare,
     CasioF91W,
-    // v0.8.0: the designs recreated from OLED_Customizer (gxoled_draw::designs).
+    // The designs of gxoled_draw::designs. Minimal Pill (v0.8.0) was removed in v0.9.0.
+    #[serde(alias = "MinimalPill")]
     CleanDigital,
     BigBold,
     SplitTech,
     RightCalendar,
     ModernAnalog,
     ModernSquare,
-    MinimalPill,
+    Segment,
 }
 impl ConfigClockStyle {
     /// Every style, in the order of the clock gallery and the tray menu.
@@ -114,7 +117,7 @@ impl ConfigClockStyle {
         Self::RightCalendar,
         Self::ModernAnalog,
         Self::ModernSquare,
-        Self::MinimalPill,
+        Self::Segment,
     ];
     fn design(self) -> Option<gxoled_draw::designs::Design> {
         use gxoled_draw::designs::Design;
@@ -125,7 +128,7 @@ impl ConfigClockStyle {
             Self::RightCalendar => Design::RightCalendar,
             Self::ModernAnalog => Design::ModernAnalog,
             Self::ModernSquare => Design::ModernSquare,
-            Self::MinimalPill => Design::MinimalPill,
+            Self::Segment => Design::Segment,
             _ => return None,
         })
     }
@@ -145,7 +148,7 @@ impl ConfigClockStyle {
     /// Styles that cover the whole screen and therefore never move for burn-in protection (the pixel shift still
     /// applies) and leave no room for the headset status icon.
     fn is_full_screen(self) -> bool {
-        matches!(self, Self::CasioF91W | Self::MinimalPill)
+        self == Self::CasioF91W
     }
     /// (English, Turkish) name, as in the gallery.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -162,7 +165,7 @@ impl ConfigClockStyle {
             Self::RightCalendar => ("Right Calendar", "Takvimli Sağ"),
             Self::ModernAnalog => ("Modern Analog", "Modern Analog"),
             Self::ModernSquare => ("Modern Square", "Modern Kare"),
-            Self::MinimalPill => ("Minimal Pill (media bar)", "Minimal Çerçeve (medya çubuğu)"),
+            Self::Segment => ("Segment", "Segment"),
         }
     }
     /// The tray entry's initial (English) title; `translate_tray` sets the language.
@@ -179,32 +182,30 @@ impl ConfigClockStyle {
             Self::RightCalendar => c"Right Calendar",
             Self::ModernAnalog => c"Modern Analog",
             Self::ModernSquare => c"Modern Square",
-            Self::MinimalPill => c"Minimal Pill (media bar)",
+            Self::Segment => c"Segment",
         }
     }
 }
 
-/// How the playing media looks (Media page, v0.8.0). `Classic` is the title / artist text of earlier versions.
+/// How the playing media looks (Media page). `Classic` is the title / artist text of earlier versions; Compact Bar
+/// and Ultra Minimal (v0.8.0) were removed in v0.9.0.
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
 enum ConfigMediaStyle {
     #[default]
     Classic,
+    #[serde(alias = "CompactBar", alias = "UltraMinimal")]
     ModernCard,
-    CompactBar,
     CenteredStudio,
-    UltraMinimal,
 }
 impl ConfigMediaStyle {
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    const ALL: [ConfigMediaStyle; 5] = [Self::Classic, Self::ModernCard, Self::CompactBar, Self::CenteredStudio, Self::UltraMinimal];
+    const ALL: [ConfigMediaStyle; 3] = [Self::Classic, Self::ModernCard, Self::CenteredStudio];
     fn to_draw(self) -> Option<gxoled_draw::media::MediaStyle> {
         use gxoled_draw::media::MediaStyle;
         Some(match self {
             Self::Classic => return None,
             Self::ModernCard => MediaStyle::ModernCard,
-            Self::CompactBar => MediaStyle::CompactBar,
             Self::CenteredStudio => MediaStyle::CenteredStudio,
-            Self::UltraMinimal => MediaStyle::UltraMinimal,
         })
     }
 }
@@ -241,9 +242,9 @@ fn display_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// The animations of the embedded Go helper: the SteelClock effects, GxOled's own effects (v0.8.0), SteelClock's
-/// published 128x64 profiles and GxOled combinations of the widgets (v0.8.0), and `Custom` for any profile the user
-/// made or imported.
+/// The animations of the embedded Go helper: SteelClock's effects, GxOled's own (`gxeffects`), and `Custom` for any
+/// profile the user made or imported. Names of animations that were removed are read as "none" (see
+/// `lenient_animation`).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 enum GoAnimation {
     Matrix,
@@ -255,28 +256,23 @@ enum GoAnimation {
     Snowfall,
     Pong,
     Bounce,
-    MatrixClock,
-    FireClock,
-    SegmentClock,
-    AnalogClock,
-    BinaryClock,
-    SystemDashboard,
-    Cpu,
-    Memory,
-    Gpu,
-    Disk,
-    Network,
-    Battery,
-    Keyboard,
-    Volume,
-    VolumeMeter,
+    Fireworks,
+    Snake,
+    Breakout,
+    Blocks,
+    Plasma,
+    Wireframe,
+    Rain,
+    LavaLamp,
+    Maze,
+    Aquarium,
     /// A profile file of the user's (any first widget the helper allows).
     Custom,
 }
 impl GoAnimation {
     /// Every built-in, in the order of the Animations list.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    const BUILTIN: [GoAnimation; 24] = [
+    const BUILTIN: [GoAnimation; 19] = [
         Self::Matrix,
         Self::Hyperspace,
         Self::StarWars,
@@ -286,21 +282,16 @@ impl GoAnimation {
         Self::Snowfall,
         Self::Pong,
         Self::Bounce,
-        Self::MatrixClock,
-        Self::FireClock,
-        Self::SegmentClock,
-        Self::AnalogClock,
-        Self::BinaryClock,
-        Self::SystemDashboard,
-        Self::Cpu,
-        Self::Memory,
-        Self::Gpu,
-        Self::Disk,
-        Self::Network,
-        Self::Battery,
-        Self::Keyboard,
-        Self::Volume,
-        Self::VolumeMeter,
+        Self::Fireworks,
+        Self::Snake,
+        Self::Breakout,
+        Self::Blocks,
+        Self::Plasma,
+        Self::Wireframe,
+        Self::Rain,
+        Self::LavaLamp,
+        Self::Maze,
+        Self::Aquarium,
     ];
     /// The helper's name for it (`--animation`).
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -315,21 +306,16 @@ impl GoAnimation {
             Self::Snowfall => "snow",
             Self::Pong => "pong",
             Self::Bounce => "bounce",
-            Self::MatrixClock => "matrix_clock",
-            Self::FireClock => "fire_clock",
-            Self::SegmentClock => "clock",
-            Self::AnalogClock => "clock_analog",
-            Self::BinaryClock => "clock_binary",
-            Self::SystemDashboard => "dashboard",
-            Self::Cpu => "cpu",
-            Self::Memory => "memory",
-            Self::Gpu => "gpu",
-            Self::Disk => "disk",
-            Self::Network => "network",
-            Self::Battery => "battery",
-            Self::Keyboard => "keyboard",
-            Self::Volume => "volume",
-            Self::VolumeMeter => "volume_meter",
+            Self::Fireworks => "fireworks",
+            Self::Snake => "snake",
+            Self::Breakout => "breakout",
+            Self::Blocks => "blocks",
+            Self::Plasma => "plasma",
+            Self::Wireframe => "wireframe",
+            Self::Rain => "rain",
+            Self::LavaLamp => "lava",
+            Self::Maze => "maze",
+            Self::Aquarium => "aquarium",
             Self::Custom => "custom",
         }
     }
@@ -346,24 +332,27 @@ impl GoAnimation {
             Self::Snowfall => ("Snowfall", "Kar Yağışı"),
             Self::Pong => ("Pong", "Pong"),
             Self::Bounce => ("Bounce", "Seken Logo"),
-            Self::MatrixClock => ("Matrix + Clock", "Matrix + Saat"),
-            Self::FireClock => ("Fire + Clock", "Ateş + Saat"),
-            Self::SegmentClock => ("Segment Clock", "Segment Saat"),
-            Self::AnalogClock => ("Analog Clock", "Analog Saat"),
-            Self::BinaryClock => ("Binary Clock", "İkili Saat"),
-            Self::SystemDashboard => ("System Dashboard", "Sistem Paneli"),
-            Self::Cpu => ("CPU Monitor", "CPU İzleyici"),
-            Self::Memory => ("Memory Monitor", "Bellek İzleyici"),
-            Self::Gpu => ("GPU Monitor", "GPU İzleyici"),
-            Self::Disk => ("Disk I/O", "Disk G/Ç"),
-            Self::Network => ("Network Monitor", "Ağ İzleyici"),
-            Self::Battery => ("Battery Monitor", "Pil İzleyici"),
-            Self::Keyboard => ("Keyboard Indicators", "Klavye Göstergeleri"),
-            Self::Volume => ("Volume", "Ses Düzeyi"),
-            Self::VolumeMeter => ("Volume Meter", "Ses Ölçer"),
+            Self::Fireworks => ("Fireworks", "Havai Fişek"),
+            Self::Snake => ("Snake", "Yılan"),
+            Self::Breakout => ("Breakout", "Tuğla Kırma"),
+            Self::Blocks => ("Falling Blocks", "Düşen Bloklar"),
+            Self::Plasma => ("Plasma", "Plazma"),
+            Self::Wireframe => ("3D Wireframe", "3B Tel Kafes"),
+            Self::Rain => ("Rain", "Yağmur"),
+            Self::LavaLamp => ("Lava Lamp", "Lav Lambası"),
+            Self::Maze => ("Maze", "Labirent"),
+            Self::Aquarium => ("Aquarium", "Akvaryum"),
             Self::Custom => ("Custom profile", "Özel profil"),
         }
     }
+}
+
+/// Reads `go_animation` so that the name of an animation a later version removed (the v0.8.0 presets such as "Cpu"
+/// or "SegmentClock") means "no animation" instead of making the whole settings file unreadable.
+fn lenient_animation<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<GoAnimation>, D::Error> {
+    use serde::de::{IntoDeserializer, value::Error};
+    let name = Option::<String>::deserialize(d)?;
+    Ok(name.and_then(|n| GoAnimation::deserialize(IntoDeserializer::<Error>::into_deserializer(n.as_str())).ok()))
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq)]
@@ -425,6 +414,7 @@ struct Config {
     ui_style: ConfigUiStyle,
     language: ConfigLanguage,
     theme: ConfigTheme,
+    #[serde(deserialize_with = "lenient_animation")]
     go_animation: Option<GoAnimation>,
     // Filename only: a user-created 128x64 profile in profiles/custom.
     go_profile_filename: Option<String>,
@@ -1197,7 +1187,7 @@ fn clock_layout(
         | ConfigClockStyle::RightCalendar
         | ConfigClockStyle::ModernAnalog
         | ConfigClockStyle::ModernSquare
-        | ConfigClockStyle::MinimalPill => {
+        | ConfigClockStyle::Segment => {
             let h = style.design().map(gxoled_draw::designs::height).unwrap_or(screen_h);
             (0, (screen_h as isize - h as isize) / 2, screen_w, h, screen_w, screen_h)
         }
@@ -1978,8 +1968,16 @@ fn main() {
             (c"Snowfall", Some(GoAnimation::Snowfall)),
             (c"Pong", Some(GoAnimation::Pong)),
             (c"Bounce", Some(GoAnimation::Bounce)),
-            (c"Matrix + Clock", Some(GoAnimation::MatrixClock)),
-            (c"Fire + Clock", Some(GoAnimation::FireClock)),
+            (c"Fireworks", Some(GoAnimation::Fireworks)),
+            (c"Snake", Some(GoAnimation::Snake)),
+            (c"Breakout", Some(GoAnimation::Breakout)),
+            (c"Falling Blocks", Some(GoAnimation::Blocks)),
+            (c"Plasma", Some(GoAnimation::Plasma)),
+            (c"3D Wireframe", Some(GoAnimation::Wireframe)),
+            (c"Rain", Some(GoAnimation::Rain)),
+            (c"Lava Lamp", Some(GoAnimation::LavaLamp)),
+            (c"Maze", Some(GoAnimation::Maze)),
+            (c"Aquarium", Some(GoAnimation::Aquarium)),
         ],
         config.go_animation,
         &menu_tx,
@@ -1995,6 +1993,7 @@ fn main() {
             (c"Webcam Mirror", Some(widgets::WidgetKind::WebcamMirror)),
             (c"System Monitor", Some(widgets::WidgetKind::SystemMonitor)),
             (c"Calculator", Some(widgets::WidgetKind::Calculator)),
+            (c"Volume", Some(widgets::WidgetKind::Volume)),
         ],
         config.widget,
         &menu_tx,
@@ -2073,6 +2072,7 @@ fn main() {
             Some(widgets::WidgetKind::WebcamMirror)=>set(*e,"Webcam Mirror","Webcam yansıtma"),
             Some(widgets::WidgetKind::SystemMonitor)=>set(*e,"System Monitor","Sistem monitörü"),
             Some(widgets::WidgetKind::Calculator)=>set(*e,"Calculator","Hesap makinesi"),
+            Some(widgets::WidgetKind::Volume)=>set(*e,"Volume","Ses seviyesi"),
         }}
         set(tm_status_notify.title,"Connection status icon","Bağlantı durumu simgesi");
         for (e,value) in &tm_status_notify.entries {match value {
@@ -2477,6 +2477,8 @@ fn main() {
     dev.probe();
 
     // Go!
+    #[cfg(target_os = "windows")]
+    settings_ui::set_frame_tap(dev.frame_tap());
     dev.set_shift_mode(config.oled_shift.to_api());
     dev.set_volume_osd_hold(Duration::from_millis(config.volume_osd_hold_ms as u64));
     if let Some(brightness) = config.screen_brightness {
@@ -2986,12 +2988,7 @@ fn main() {
                     };
                     // Whatever produced frames stops; the source loop starts the widget (or shows the clock). "Off"
                     // while no widget runs leaves a running animation alone.
-                    let widget_running = go_runner.as_ref().is_some_and(|(s, _)| {
-                        matches!(
-                            s,
-                            sources::Source::ScreenMirror(_) | sources::Source::Webcam(_) | sources::Source::Monitor(_) | sources::Source::Calculator(..)
-                        )
-                    });
+                    let widget_running = go_runner.as_ref().is_some_and(|(s, _)| s.is_widget());
                     if wanted.is_some() || widget_running {
                         go_runner = None;
                         go_failures = 0;
@@ -3201,10 +3198,7 @@ fn main() {
                             "Ses görselleştirici sürekli duruyor; GxOled yeniden başlatılana kadar bunun yerine başlık ve sanatçıyı gösterecek.",
                         ),
                     ),
-                    Some(sources::Source::ScreenMirror(_))
-                    | Some(sources::Source::Webcam(_))
-                    | Some(sources::Source::Monitor(_))
-                    | Some(sources::Source::Calculator(..)) => (
+                    Some(s) if s.is_widget() => (
                         "GxOled Widgets",
                         say(&config, "The widget could not run, so GxOled went back to the clock.", "Eklenti çalışamadı, bu yüzden GxOled saate döndü."),
                     ),
@@ -3224,10 +3218,7 @@ fn main() {
                     .show();
                 match failed {
                     Some(sources::Source::Visualizer) => visualizer_failed = true,
-                    Some(sources::Source::ScreenMirror(_))
-                    | Some(sources::Source::Webcam(_))
-                    | Some(sources::Source::Monitor(_))
-                    | Some(sources::Source::Calculator(..)) => {
+                    Some(ref s) if s.is_widget() => {
                         config.widget = None;
                         tm_widget_radio.update_checked(None);
                     }
@@ -3258,14 +3249,13 @@ fn main() {
                         }
                         go_frame = None;
                     } else if let Some(bitmap)=newest {
-                        let layer=DrawLayer::Image{bitmap:bitmap.clone(),x:0,y:0};
-                        if let Some(id)=go_layer {
-                            if let Err(layer)=dev.replace_layer(id,layer){go_layer=Some(dev.add_layer(layer));}
-                        } else {
+                        // The render thread draws the source's newest frame itself (`DrawLayer::Live`), so the
+                        // OLED keeps moving while this loop waits in a window loop (a dragged window, a menu).
+                        if go_layer.is_none() {
                             dev.remove_layers(&time_layers);time_layers.clear();
                             dev.remove_layers(&media_layers);media_layers.clear();
                             if let Some(id)=notif_layer.take(){dev.remove_layer(id);}
-                            go_layer=Some(dev.add_layer(layer));
+                            go_layer=Some(dev.add_layer(DrawLayer::Live(feed.live())));
                         }
                         go_frame=Some(bitmap);
                     }
@@ -3405,10 +3395,7 @@ fn main() {
             } else {
                 // Fetch media once a second (before pausing screen): for the title / artist text and for the
                 // audio visualizer, which shows while media plays.
-                // Minimal Pill shows the media itself (its bar follows the progress): no visualizer, and the media
-                // never replaces that clock.
-                let pill = config.clock_style == ConfigClockStyle::MinimalPill && config.time_mode != ConfigTimeMode::Off;
-                let visualizer_enabled = cfg!(target_os = "windows") && config.audio_visualizer && os.supports_media() && !pill;
+                let visualizer_enabled = cfg!(target_os = "windows") && config.audio_visualizer && os.supports_media();
                 let playing = if (config.show_media || visualizer_enabled) && !config.animation_playing && config.go_animation.is_none() {
                     os.get_media().map(Media::sanitize)
                 } else {
@@ -3428,7 +3415,6 @@ fn main() {
                         Instant::now()
                     }
                 };
-                let pill_media = if pill && config.show_media { playing.as_ref().map(|m| Arc::new(media_snapshot(m, track_since))) } else { None };
                 #[cfg(target_os = "windows")]
                 let visualizer_shows = {
                     let track = playing.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
@@ -3444,7 +3430,7 @@ fn main() {
                 };
                 #[cfg(not(target_os = "windows"))]
                 let visualizer_shows = false;
-                let media = if config.show_media && !visualizer_shows && !pill { playing } else { None };
+                let media = if config.show_media && !visualizer_shows { playing } else { None };
                 if visualizer_shows {
                     // The visualizer owns the screen: no clock, no title, no status icon underneath.
                     dev.remove_layers(&time_layers);
@@ -3520,7 +3506,6 @@ fn main() {
                         y_offset: clock_offset.1,
                         media_visible,
                         turkish: config.language == ConfigLanguage::Turkish,
-                        media: pill_media,
                     };
                     if let Some(existing_id) = time_layers.first().copied() {
                         match dev.replace_layer(existing_id, clock_layer) {
@@ -3653,10 +3638,12 @@ fn main() {
                 if !gif_wanted || preview_gif.as_ref().is_some_and(|(p, _)| Some(p) != gif_path.as_ref()) {
                     preview_gif = None; // drop the decoded frames once they are not needed (or the file changed)
                 }
-                let (frame, live): (Bitmap, bool) = if let Some(frame) = &go_frame {
-                    ((**frame).clone(), oled_available)
-                } else if let Some(frame) = dev.latest_frame(Duration::from_millis(1500)) {
+                // What the OLED really shows (with the pixel shift) comes first, so the mirror never shows more than
+                // the screen.
+                let (frame, live): (Bitmap, bool) = if let Some(frame) = dev.latest_frame(Duration::from_millis(1500)) {
                     (frame, true)
+                } else if let Some(frame) = &go_frame {
+                    ((**frame).clone(), oled_available)
                 } else if gif_wanted {
                     (gif_preview_screen(&mut preview_gif, &mut studio_slot, &config, screen_w, screen_h), false)
                 } else if config.time_mode != ConfigTimeMode::Off && config.go_animation.is_none() && config.widget.is_none() {
@@ -3978,6 +3965,20 @@ mod config_file_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_v080_settings_file_with_removed_names_still_loads() {
+        // Minimal Pill, Compact Bar / Ultra Minimal and the system presets were removed in v0.9.0.
+        let text = "clock_style = \"MinimalPill\"\nmedia_style = \"UltraMinimal\"\ngo_animation = \"VolumeMeter\"\nlanguage = \"Turkish\"\n";
+        let c = Config::parse_config(text).expect("still readable");
+        assert!(c.clock_style == ConfigClockStyle::CleanDigital && c.media_style == ConfigMediaStyle::ModernCard);
+        assert!(c.go_animation.is_none() && c.language == ConfigLanguage::Turkish);
+        let c = Config::parse_config("media_style = \"CompactBar\"\ngo_animation = \"Fireworks\"\n").unwrap();
+        assert!(c.media_style == ConfigMediaStyle::ModernCard && c.go_animation == Some(GoAnimation::Fireworks));
+        assert!(Config::parse_config("").unwrap().go_animation.is_none(), "a missing key is no animation");
+        let saved = toml::to_string(&Config { go_animation: Some(GoAnimation::LavaLamp), ..Config::default() }).unwrap();
+        assert_eq!(Config::parse_config(&saved).unwrap().go_animation, Some(GoAnimation::LavaLamp));
     }
 
     #[test]

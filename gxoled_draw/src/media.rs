@@ -1,11 +1,11 @@
-//! Media styles of v0.8.0: what the OLED shows for the playing media (title, artist, progress). Recreated from the
-//! player views of OLED_Customizer by 0z-zy (<https://github.com/0z-zy/OLED_Customizer>, MIT licence,
-//! `src/oled/views/player.rs` and `icons.rs`): Modern Card, Compact Bar, Centered Studio and Ultra Minimal.
+//! Media styles: what the OLED shows for the playing media (title, artist, progress). Recreated from the player
+//! views of OLED_Customizer by 0z-zy (<https://github.com/0z-zy/OLED_Customizer>, MIT licence,
+//! `src/oled/views/player.rs` and `icons.rs`): Modern Card and Centered Studio.
 //!
 //! The designs are 128 × 40; they keep their sizes and are centred on the 128 × 64 screen. Brand logos of the
 //! original (Spotify) are not used: music shows a note, video and browsers a play button.
 
-use crate::designs::{PillMedia, scrolling_text};
+use crate::designs::scrolling_text;
 use crate::faces::{Align, PIX5, SANS11};
 use crate::gfx::Canvas;
 use gxoled_lib::Bitmap;
@@ -14,9 +14,7 @@ use std::time::Instant;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MediaStyle {
     ModernCard,
-    CompactBar,
     CenteredStudio,
-    UltraMinimal,
 }
 
 /// Picks the icon.
@@ -96,21 +94,6 @@ impl MediaSnapshot {
             elapsed_ms: now.saturating_duration_since(self.since).as_millis() as u64,
         }
     }
-
-    /// Minimal Pill's view of it: progress and "title - artist".
-    pub fn pill(&self, now: Instant) -> PillMedia {
-        let frame = self.frame(now);
-        let title = if self.artist.trim().is_empty() {
-            self.title.clone()
-        } else {
-            format!("{} - {}", self.title, self.artist)
-        };
-        PillMedia {
-            fraction: frame.progress(),
-            title,
-            elapsed_ms: frame.elapsed_ms,
-        }
-    }
 }
 
 const W: i32 = 128;
@@ -150,38 +133,6 @@ const PLAY_18: &[&str] = &[
     ".#..............#.",
     "..##############..",
 ];
-const NOTE_16: &[&str] = &[
-    "................",
-    "........#######.",
-    ".....##########.",
-    ".....##########.",
-    ".....##......##.",
-    ".....##......##.",
-    ".....##......##.",
-    ".....##......##.",
-    ".....##......##.",
-    "...####....####.",
-    ".######..######.",
-    ".######..######.",
-    "..####....####..",
-];
-const PLAY_16: &[&str] = &[
-    "................",
-    "..############..",
-    ".#............#.",
-    "#..............#",
-    "#....#.........#",
-    "#....###.......#",
-    "#....#####.....#",
-    "#....#######...#",
-    "#....#####.....#",
-    "#....###.......#",
-    "#....#.........#",
-    "#..............#",
-    ".#............#.",
-    "..############..",
-];
-
 /// `m:ss`, or `h:mm:ss` from one hour on.
 pub fn format_time(ms: u64) -> String {
     let s = ms / 1000;
@@ -195,7 +146,7 @@ pub fn format_time(ms: u64) -> String {
 
 /// The scrub bar: dotted rail, solid played part, a small knob with a 1 px black outline, end ticks. Without a
 /// timeline only the rail and its ends are drawn.
-fn scrub_bar(c: &mut Bitmap, x: i32, y: i32, w: i32, progress: Option<f32>, thick: bool) {
+fn scrub_bar(c: &mut Bitmap, x: i32, y: i32, w: i32, progress: Option<f32>) {
     if w < 10 {
         return;
     }
@@ -208,11 +159,10 @@ fn scrub_bar(c: &mut Bitmap, x: i32, y: i32, w: i32, progress: Option<f32>, thic
     let Some(p) = progress else { return };
     let usable = (w - 4).max(1);
     let knob_x = x + 2 + (usable as f32 * p).round() as i32;
-    let (bar_h, bar_top) = if thick { (3, y - 1) } else { (2, y) };
     if knob_x > x + 1 {
-        c.fill_rect(x + 1, bar_top, knob_x - (x + 1), bar_h, true);
+        c.fill_rect(x + 1, y, knob_x - (x + 1), 2, true);
     }
-    let (kw, kh) = if thick { (4, 7) } else { (3, 5) };
+    let (kw, kh) = (3, 5);
     let ky = y - kh / 2;
     c.fill_rect(knob_x - 1, ky, kw + 2, kh, false);
     c.fill_rounded_rect(knob_x, ky, kw, kh, true);
@@ -240,27 +190,12 @@ pub fn render(style: MediaStyle, m: &MediaFrame) -> Bitmap {
             c.art(2, 2, if m.kind == MediaKind::Music { NOTE_18 } else { PLAY_18 }, true);
             scrolling_text(&mut c, &SANS11, 24, 3, W - 26, &m.title, false, m.elapsed_ms);
             scrolling_text(&mut c, &PIX5, 24, 16, W - 26, &m.artist, false, m.elapsed_ms);
-            scrub_bar(&mut c, 2, 27, W - 4, progress, false);
+            scrub_bar(&mut c, 2, 27, W - 4, progress);
             if let (Some(p), Some(d)) = (&pos, &dur) {
                 PIX5.draw(&mut c, 2, 33, p, Align::Left, true);
                 PIX5.draw(&mut c, W - 3, 33, d, Align::Right, true);
             }
             play_pause(&mut c, W / 2, 33, m.playing);
-        }
-        MediaStyle::CompactBar => {
-            c.art(2, 4, if m.kind == MediaKind::Music { NOTE_16 } else { PLAY_16 }, true);
-            let stamp = match (&pos, &dur) {
-                (Some(p), Some(d)) => format!("{p}/{d}"),
-                _ => String::new(),
-            };
-            let stamp_w = PIX5.width(&stamp);
-            let title_x = 22;
-            let title_w = (W - title_x - stamp_w - 6).max(20);
-            scrolling_text(&mut c, &SANS11, title_x, 8, title_w, &m.title, false, m.elapsed_ms);
-            if !stamp.is_empty() {
-                PIX5.draw(&mut c, W - 2, 9, &stamp, Align::Right, true);
-            }
-            scrub_bar(&mut c, 2, 31, W - 4, progress, true);
         }
         MediaStyle::CenteredStudio => {
             // Accent rule with a small diamond in the middle.
@@ -275,21 +210,7 @@ pub fn render(style: MediaStyle, m: &MediaFrame) -> Bitmap {
                 PIX5.draw(&mut c, 2, 32, p, Align::Left, true);
                 PIX5.draw(&mut c, W - 3, 32, d, Align::Right, true);
             }
-            scrub_bar(&mut c, 26, 34, W - 52, progress, false);
-        }
-        MediaStyle::UltraMinimal => {
-            // 6 px corner ticks around the text.
-            c.hline(2, 7, 2, true);
-            c.vline(2, 2, 7, true);
-            c.hline(W - 8, W - 3, 2, true);
-            c.vline(W - 3, 2, 7, true);
-            c.hline(2, 7, 29, true);
-            c.vline(2, 24, 29, true);
-            c.hline(W - 8, W - 3, 29, true);
-            c.vline(W - 3, 24, 29, true);
-            scrolling_text(&mut c, &SANS11, 13, 6, W - 26, &m.title, true, m.elapsed_ms);
-            scrolling_text(&mut c, &PIX5, 13, 19, W - 26, &m.artist, true, m.elapsed_ms);
-            scrub_bar(&mut c, 4, 35, W - 8, progress, false);
+            scrub_bar(&mut c, 26, 34, W - 52, progress);
         }
     }
     let mut screen = Bitmap::new(W as usize, 64, false);
@@ -314,12 +235,7 @@ mod tests {
         }
     }
 
-    const ALL: [MediaStyle; 4] = [
-        MediaStyle::ModernCard,
-        MediaStyle::CompactBar,
-        MediaStyle::CenteredStudio,
-        MediaStyle::UltraMinimal,
-    ];
+    const ALL: [MediaStyle; 2] = [MediaStyle::ModernCard, MediaStyle::CenteredStudio];
 
     #[test]
     fn times_are_formatted_like_a_player() {
@@ -388,9 +304,6 @@ mod tests {
             snap.position_at(t0 + std::time::Duration::from_millis(500)),
             Some(11_000)
         );
-        assert_eq!(snap.pill(t0).title, "T", "no dangling dash without an artist");
-        snap.position_ms = None;
-        assert_eq!(snap.pill(t0).fraction, None);
     }
 
     #[test]

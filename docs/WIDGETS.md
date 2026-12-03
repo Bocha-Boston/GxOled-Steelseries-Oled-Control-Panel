@@ -1,4 +1,4 @@
-# Widgets, system monitor, calculator and animation profiles (v0.7.0 – v0.8.0)
+# Widgets, system monitor, calculator, volume and animation profiles (v0.7.0 – v0.9.0)
 
 ## Where things are
 
@@ -6,21 +6,26 @@
 | --- | --- | --- | --- |
 | **System Monitor** (v0.8.0) | Widgets | GxOled (`gxoled_draw/src/monitor.rs`, readings in `gxoled_app/src/hwmon.rs`) | yes, until stopped |
 | **Calculator** (v0.8.0) | Widgets | GxOled (`gxoled_draw/src/calc.rs`) | yes, until stopped |
+| **Volume** (v0.9.0) | Widgets | GxOled (`gxoled_draw/src/volume.rs`, readings in `gxoled_app/src/audio.rs`) | yes, until stopped |
 | **Screen Mirror** | Widgets | embedded Go helper, SteelClock `screen_mirror` | yes, until stopped |
 | **Webcam Mirror** | Widgets | GxOled (`gxoled_app/src/webcam.rs`), Media Foundation | yes, until stopped |
 | **Media styles** (v0.8.0) | Media | GxOled (`gxoled_draw/src/media.rs`) | while media plays |
 | **Audio Visualizer** | Media | embedded Go helper, SteelClock `audio_visualizer` | while media plays |
-| **Animations, effects, presets** | Animations | embedded Go helper (SteelClock widgets + GxOled effects) | yes, like every animation |
+| **Animations** | Animations | embedded Go helper (SteelClock widgets + GxOled effects) | yes, like every animation |
 
 One source shows at a time. A widget, an animation and a playing GIF exclude each other (starting one stops the
 others; choosing a clock style stops them). The media display (a media style or the visualizer) never interrupts a
 GIF, an animation or a widget. The screensaver (idle) stops every source and releases the camera; it starts again when
-you come back. Burn-in protection stays with GxOled: *OLED screen shift* applies to every source as before.
+you come back. Burn-in protection stays with GxOled: *OLED screen shift* applies to every source as before. It moves
+whole frames by up to 4 px, so GxOled's own widget screens keep 4 px clear of every edge (v0.9.0).
+
+Since v0.9.0 the render thread draws the newest frame of every source itself (`DrawLayer::Live`): the OLED keeps
+moving while the settings window is dragged or sized, a tray menu is open or a dialog waits; the settings window's
+OLED mirror keeps moving while it is dragged.
 
 The tray has most of the same choices: *Widgets* (Off / Clock, Screen Mirror, Webcam Mirror, System Monitor,
-Calculator), *Audio visualizer while media plays*, and the animations, effects and combinations under *Animation →
-128x64 animations*. The media styles, the monitor layouts, the clock / system presets and the custom profiles are
-chosen in the settings window.
+Calculator, Volume), *Audio visualizer while media plays*, and the animations under *Animation → 128x64 animations*.
+The media styles, the monitor layouts and the custom profiles are chosen in the settings window.
 
 ## System Monitor (v0.8.0)
 
@@ -39,25 +44,33 @@ GxOled measures itself, without special rights and without any other program: **
 updated once a second.
 
 **CPU temperature** and the **frame rate** need a sensor app that already runs with the rights to read the hardware
-and publishes its readings for other programs. GxOled reads them only if the app is running and its switch is on
-(all four are on by default). GxOled's own values come first; the apps fill what is still missing:
+and publishes its readings for other programs: Windows gives an ordinary program no CPU temperature (reading it needs
+a kernel driver, which GxOled does not install). GxOled reads the apps only if they run and their switch is on (all
+are on by default). GxOled's own values come first; the apps fill what is still missing:
 
 | App | What GxOled reads | What you switch on in the app |
 | --- | --- | --- |
-| **RivaTuner Statistics Server** (RTSS, also with MSI Afterburner) | frame rate of the game in the foreground | nothing: while RTSS runs it publishes the frame rate of every game it hooks |
-| **HWiNFO** | CPU / GPU temperature and load, memory | *Settings → Shared Memory Support* (the free version switches it off after 12 hours) |
+| **MSI Afterburner** (v0.9.0, switch *Afterburner / RTSS*) | CPU / GPU temperature and load, frame rate (`MAHMSharedMemory`) | *Settings → Monitoring*: tick *CPU temperature* (per-core values work too: the hottest is shown) |
+| **RivaTuner Statistics Server** (RTSS, comes with Afterburner) | frame rate of the game in the foreground | nothing: while RTSS runs it publishes the frame rate of every game it hooks |
+| **Core Temp** (v0.9.0) | CPU temperature, the hottest core (`CoreTempMappingObjectEx`) | nothing: while it runs it publishes its readings |
+| **HWiNFO** | CPU / GPU temperature and load, memory | *Settings → Shared Memory Support* (the free version switches it off after 12 hours). CPU temperature: *CPU Package*, *CPU (Tctl/Tdie)*, … *Core Max* or the board's *CPU* sensor, in that order |
 | **AIDA64** | CPU / GPU temperature and load, memory | *Preferences → Hardware Monitoring → External Applications → Enable shared memory* |
 | **LibreHardwareMonitor / OpenHardwareMonitor** | CPU / GPU temperature and load, memory | *Options → Remote Web Server → Run* (port 8085; GxOled only connects to `127.0.0.1`) |
 | **CPUID HWMonitor** | — | not supported: it offers no interface other programs can read |
 
-A value nobody provides (or a value that makes no sense, such as NaN) is shown as `--`. Memory is shown in GB of
+In v0.8.0 the CPU temperature stayed empty when HWiNFO's free shared memory had run out or no HWiNFO / AIDA64 /
+LibreHardwareMonitor ran, even with Afterburner open; Afterburner and Core Temp are read since v0.9.0. A value nobody
+provides (or a value that makes no sense, such as NaN) is shown as `--`. Memory is shown in GB of
 1024³ bytes, as in the original (a 32 GiB PC shows "32GB"). Nothing is written to the sensor apps, nothing leaves the
 PC.
 
 ## Calculator (v0.8.0)
 
 OLED_Customizer's `widget_192`: an expression line and the result on the OLED (`12+7*3` → `33`), with the usual
-precedence, parentheses and a decimal point (shown as a comma in Turkish). Keys:
+precedence, parentheses and a decimal point (shown as a comma in Turkish). Results are rounded to the 12 characters
+the big line shows; a number too long for it is written like `9.9999998E15` (v0.8.0 cut off its first digits and showed
+`99800000001`). Going on from a result uses its exact value (`1 ÷ 3 = × 3 =` gives `1`), `2 + =` gives `2`, and a `)`
+right after an operator is ignored instead of making a syntax error. Keys:
 
 - **On the Widgets page:** the on-screen keypad, or the keyboard — digits, `+ - * /` (also `x`), `( )`, `.` or `,`,
   `=` or Enter, Backspace, `C` to clear.
@@ -72,14 +85,22 @@ precedence, parentheses and a decimal point (shown as a comma in Turkish). Keys:
 - **On the Widgets page**, Enter is `=` while no other control has the focus; with the Stop button or a chip
   focused (Tab), Enter presses that control.
 
+## Volume (v0.9.0)
+
+One screen instead of v0.8.0's two animations *Volume* and *Volume Meter*: the Windows **master volume** of the
+default output device (speaker symbol, the number and a bar in ten blocks; hatched and *MUTED* while muted) and a
+live **left / right level meter** of what is playing (48 dB scale, instant rise, a steady fall, a peak mark that holds
+for a second). GxOled reads Windows' Core Audio (`IAudioEndpointVolume`, `IAudioMeterInformation`) about 25 times a
+second, follows a change of the default device within a second and never changes the volume. The meter shows the
+level Windows reports for the device, not the sound itself. Without an output device it says so.
+
 ## Media styles (v0.8.0)
 
-What the OLED shows while media plays (Media page): **Classic** (title and artist as
-before), **Modern Card**, **Compact Bar**, **Centered Studio** and **Ultra Minimal** — after OLED_Customizer's
-`widget_49`, `widget_52`, `widget_53` and `widget_98`. All of them show the title (scrolling when it is long) and a
-progress bar that moves while the media plays; Modern Card and Centered Studio add the artist and the time played /
-length, Compact Bar the times next to the title, Ultra Minimal the artist. The clock style **Minimal Pill**
-(`widget_34`) uses its bottom bar the same way: the progress of the playing video or song, an empty bar otherwise.
+What the OLED shows while media plays (Media page): **Classic** (title and artist as before), **Modern Card** and
+**Centered Studio** — after OLED_Customizer's `widget_52` and `widget_53`. Both show the title (scrolling when it is
+long), the artist, the time played / length and a progress bar that moves while the media plays. (*Compact Bar*,
+*Ultra Minimal* and the *Minimal Pill* clock were removed in v0.9.0; a settings file that names them gets Modern Card /
+Clean Digital.)
 
 The progress comes from Windows' media session (`GlobalSystemMediaTransportControls`): YouTube, Netflix and other
 sites in Chrome, Edge and Firefox, Spotify, the Windows Media Player, and most players that show their controls in
@@ -115,25 +136,27 @@ It runs while the Windows media session reports *playing* (the trigger *Show med
 on, a new track shows title and artist (in the chosen media style) for 5 seconds, then the visualizer. Sound that does
 not come from a media session (a game, a video call) shows no visualizer, because nothing reports "playing".
 
-## Animations, effects and presets (v0.8.0)
+## Animations (v0.9.0)
 
-The Animations list and the tray now hold 24 built-in animations, each with its own JSON profile:
+The Animations list and the tray hold 19 built-in animations — things to look at, no data — each with its own JSON
+profile:
 
 - **SteelClock animations:** Matrix Rain, Hyperspace, Star Wars Intro, Game of Life, Hacker Code.
-- **GxOled effects** (new code in the helper, `internal/widget/gxeffects`): **Fire**, **Snowfall** (the snow settles
-  and melts), **Pong** (two computer players, scores up to 9) and **Bounce** (a box with a text, like a DVD logo;
-  the text comes from the profile's `text.format`, at most 16 characters).
-- **Clocks and combinations:** Segment Clock (SteelClock's clock profile), Analog Clock, Binary Clock, Matrix + Clock,
-  Fire + Clock.
-- **SteelClock presets**, their 128 × 64 profiles as published: CPU, Memory, GPU, Disk I/O, Network, Battery (the
-  PC's battery, e.g. a laptop's), Keyboard Indicators (Caps / Num / Scroll Lock), Volume, Volume Meter (the peak
-  level of what plays, per channel, as Windows reports it — a number, not the sound); plus a GxOled **System
-  Dashboard** that puts the clock, CPU and memory on one screen.
+- **GxOled effects** (`internal/widget/gxeffects`): **Fire**, **Snowfall** (the snow settles and melts), **Pong** (two
+  computer players, scores up to 9), **Bounce** (a box with a text, like a DVD logo; the text comes from the profile's
+  `text.format`, at most 16 characters) — and since v0.9.0 **Fireworks** (four kinds of bursts, streaks, twinkling
+  sparks), **Rain** (three depths, wind, splashes, now and then a lightning bolt), **Aquarium** (fish, bubbles,
+  seaweed), **Lava Lamp** (blobs that merge and part), **Plasma** (the demo-scene plasma as moving contour lines),
+  **3D Wireframe** (cube, octahedron, icosahedron and a turning 4D tesseract).
+- **Games that play themselves** (v0.9.0): **Snake** (finds its food and avoids trapping itself), **Breakout** (the
+  paddle aims, a cleared wall comes back), **Falling Blocks** (a Tetris-like well; the computer places the pieces and
+  clears lines) and **Maze** (carved, then solved).
 
-The system widgets (clock, CPU, memory, disk, network, GPU, FPS, battery, keyboard, volume) are updated on their own
-at their `update_interval`, as in SteelClock: a reading that fails for a moment (a drive that cannot be read, RTSS
-closing) keeps the last picture instead of stopping the animation. The helper only reads: the disk counters come
-from a read-only query per drive, and no system setting is changed.
+v0.8.0's clocks and system presets (Segment / Analog / Binary Clock, Matrix + Clock, Fire + Clock, System Dashboard,
+CPU, Memory, GPU, Disk I/O, Network, Battery, Keyboard Indicators, Volume, Volume Meter) were removed from the list:
+the clock styles are on the Clock page (the segment clock as the **Segment** style, with a steady colon) and the
+volume is a widget. The SteelClock widget types stay in the helper, so imported profiles that use them still work. A
+settings file that names a removed animation shows the clock.
 
 The built-in profiles cannot be overwritten: editing one and saving under a new name or with a new first widget makes
 a custom copy.
@@ -144,8 +167,9 @@ A profile is SteelClock JSON. Since v0.8.0:
 
 - Up to **8 widgets** of these types, each with its own `position` (`x`, `y`, `w`, `h`, `z`), clipped to the screen:
   `matrix`, `hyperspace`, `starwars_intro`, `game_of_life`, `hacker_code`, `gx_fire`, `gx_snow`, `gx_pong`,
-  `gx_bounce`, `clock`, `cpu`, `memory`, `disk`, `network`, `gpu`, `fps`, `battery`, `keyboard`, `keyboard_layout`,
-  `volume`, `volume_meter`. A widget with `"style": {"background": -1}` is transparent (its black pixels leave the
+  `gx_bounce`, `gx_fireworks`, `gx_snake`, `gx_breakout`, `gx_blocks`, `gx_plasma`, `gx_wireframe`, `gx_rain`,
+  `gx_lava`, `gx_maze`, `gx_aquarium`, `clock`, `cpu`, `memory`, `disk`, `network`, `gpu`, `fps`, `battery`,
+  `keyboard`, `keyboard_layout`, `volume`, `volume_meter`. A widget with `"style": {"background": -1}` is transparent (its black pixels leave the
   layers below visible). Any of them may be the first widget.
 - **Any display size** from 1 × 1 to 512 × 512 (`display.width` / `display.height`): a profile made for another
   SteelSeries screen (128 × 40 keyboards, 128 × 36, 128 × 52 …) is centred on the 128 × 64 OLED; a larger one is scaled
@@ -189,19 +213,25 @@ profiles: convert one to a GIF (LottieFiles offers that) and play it from **GIF 
 ## Türkçe özet
 
 - **Eklentiler** sekmesi: *Sistem izleyici* (4 görünüm: 3 sütun, çubuklar, ikiye bölünmüş, geçmiş grafiği) ve
-  *Hesap makinesi* (v0.8.0); *Ekran yansıtma* ve *Webcam yansıtma* (v0.7.0). Biri çalışırken OLED onundur.
-- Sistem izleyici CPU yükünü, belleği ve GPU yükünü kendisi ölçer (NVIDIA'da GPU sıcaklığı da). **CPU sıcaklığı** ve
-  **FPS** için çalışan bir sensör uygulaması gerekir: **RTSS** (FPS), **HWiNFO** (*Shared Memory Support* açık),
-  **AIDA64** (*External Applications → shared memory*), **LibreHardwareMonitor** (*Remote Web Server*, yalnızca
-  127.0.0.1). **HWMonitor**'un başka programların okuyabileceği bir arayüzü yok; desteklenmiyor. Olmayan değer `--`.
+  *Hesap makinesi* (v0.8.0); *Ses seviyesi* (v0.9.0: Windows ana ses seviyesi + canlı sol / sağ seviye göstergesi);
+  *Ekran yansıtma* ve *Webcam yansıtma* (v0.7.0). Biri çalışırken OLED onundur; pencere sürüklenirken de akmaya devam
+  eder (v0.9.0).
+- Sistem izleyici CPU yükünü, belleği ve GPU yükünü kendisi ölçer (NVIDIA'da GPU sıcaklığı da). Windows işlemci
+  sıcaklığını sıradan programlara vermez: **CPU sıcaklığı** ve **FPS** için çalışan bir sensör uygulaması gerekir:
+  **MSI Afterburner** (İzleme'de *CPU temperature* işaretli; v0.9.0), **Core Temp** (v0.9.0), **RTSS** (FPS),
+  **HWiNFO** (*Shared Memory Support* açık; ücretsiz sürüm 12 saat sonra kapatır), **AIDA64** (*External Applications
+  → shared memory*), **LibreHardwareMonitor** (*Remote Web Server*, yalnızca 127.0.0.1). **HWMonitor**'un başka
+  programların okuyabileceği bir arayüzü yok; desteklenmiyor. Olmayan değer `--`.
 - **Hesap makinesi**: sayfadaki tuşlar veya klavye; hesap makinesi çalışırken **sayısal tuş takımı** her uygulamada
-  yalnızca ona yazar (kapatılabilir). Ctrl+Insert ile her yerden açılıp kapanır (varsayılan kapalı).
-- **Medya** sekmesi: 5 medya görünümü (Klasik, Modern Kart, Kompakt Çubuk, Ortalanmış Stüdyo, Ultra Minimal) ve
-  ilerleme çubuğu; saat stili *Minimal Çerçeve*'nin alt çubuğu da çalan video / müziğin ilerlemesidir. VLC 3 Windows'a
+  yalnızca ona yazar (kapatılabilir). Ctrl+Insert ile her yerden açılıp kapanır (varsayılan kapalı). v0.9.0: ekrana
+  sığmayan sonuçlar `9.9999998E15` gibi yazılır (önceden baştaki rakamlar kesiliyordu), sonuçtan devam ederken tam
+  değer kullanılır.
+- **Medya** sekmesi: 3 medya görünümü (Klasik, Modern Kart, Ortalanmış Stüdyo) ve ilerleme çubuğu. VLC 3 Windows'a
   bilgi vermediği için ilerleme göstermez.
-- **Animasyonlar**: 24 hazır animasyon (Ateş, Kar Yağışı, Pong, Seken Logo, saatler, Matrix + Saat, Ateş + Saat,
-  SteelClock'un CPU / bellek / GPU / disk / ağ / pil / klavye / ses profilleri, Sistem Paneli). **+ Yeni** her zaman
-  *New Profile* adlı temiz bir profil açar; ad, düzenleyicinin üstündeki alandan her an değiştirilir.
-- JSON profil derlenmiş 21 eklenti türünden en çok 8 katman içerebilir; başka ekran boyutları (ör. 128 × 40) ortalanır.
+- **Animasyonlar**: 19 hazır animasyon — SteelClock'un 5 animasyonu, Ateş, Kar Yağışı, Pong, Seken Logo ve v0.9.0'da
+  Havai Fişek, Yağmur, Akvaryum, Lav Lambası, Plazma, 3B Tel Kafes ile kendi kendine oynayan Yılan, Tuğla Kırma, Düşen
+  Bloklar ve Labirent. Saatler Saat sayfasında (Segment), ses seviyesi Eklentiler'de. **+ Yeni** her zaman *New
+  Profile* adlı temiz bir profil açar; ad, düzenleyicinin üstündeki alandan her an değiştirilir.
+- JSON profil derlenmiş 31 eklenti türünden en çok 8 katman içerebilir; başka ekran boyutları (ör. 128 × 40) ortalanır.
   İçe aktarmada çalışmayan eklentiler (hava durumu, Telegram …) çıkarılıp adlarıyla bildirilir. **Lottie** JSON'ları
   SteelClock profili değildir: GIF'e çevirip GIF Studio'dan oynatın.

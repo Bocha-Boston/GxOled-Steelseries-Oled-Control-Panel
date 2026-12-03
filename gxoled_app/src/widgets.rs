@@ -1,5 +1,5 @@
 //! Settings of the "Widgets" page: Screen Mirror and Webcam Mirror (v0.7.0), System Monitor and Calculator
-//! (v0.8.0). A widget owns the OLED while it runs, exactly like a Go animation or a playing GIF; starting one stops
+//! (v0.8.0), Volume (v0.9.0, no settings). A widget owns the OLED while it runs, exactly like a Go animation or a playing GIF; starting one stops
 //! the others.
 //!
 //! Screen Mirror is SteelClock's `screen_mirror` widget, run by the embedded Go helper with a profile that is
@@ -17,6 +17,8 @@ pub enum WidgetKind {
     WebcamMirror,
     SystemMonitor,
     Calculator,
+    /// v0.9.0: master volume and level meter (`audio.rs`).
+    Volume,
 }
 
 /// Which System Monitor screen (`gxoled_draw::monitor`).
@@ -53,12 +55,15 @@ pub struct MonitorSettings {
     pub aida64: bool,
     /// LibreHardwareMonitor / OpenHardwareMonitor web server on 127.0.0.1:8085.
     pub lhm: bool,
+    /// RivaTuner Statistics Server and MSI Afterburner.
     pub rtss: bool,
+    /// Core Temp (v0.9.0).
+    pub coretemp: bool,
 }
 
 impl Default for MonitorSettings {
     fn default() -> Self {
-        Self { style: MonitorStyle::ThreeColumn, show_fps: true, hwinfo: true, aida64: true, lhm: true, rtss: true }
+        Self { style: MonitorStyle::ThreeColumn, show_fps: true, hwinfo: true, aida64: true, lhm: true, rtss: true, coretemp: true }
     }
 }
 
@@ -306,6 +311,7 @@ pub mod ui {
             (monitor.aida64, ids::MONITOR_SRC_AIDA64),
             (monitor.lhm, ids::MONITOR_SRC_LHM),
             (monitor.rtss, ids::MONITOR_SRC_RTSS),
+            (monitor.coretemp, ids::MONITOR_SRC_CORETEMP),
             (calc.capture_numpad, ids::CALC_CAPTURE),
             (calc.hotkey, ids::CALC_HOTKEY),
         ] {
@@ -349,6 +355,8 @@ pub mod ui {
             monitor.lhm = !monitor.lhm;
         } else if id == ids::MONITOR_SRC_RTSS {
             monitor.rtss = !monitor.rtss;
+        } else if id == ids::MONITOR_SRC_CORETEMP {
+            monitor.coretemp = !monitor.coretemp;
         } else if id == ids::CALC_CAPTURE {
             calc.capture_numpad = !calc.capture_numpad;
         } else if id == ids::CALC_HOTKEY {
@@ -373,9 +381,10 @@ pub mod ui {
                 ids::MONITOR_SRC_AIDA64,
                 ids::MONITOR_SRC_LHM,
                 ids::MONITOR_SRC_RTSS,
+                ids::MONITOR_SRC_CORETEMP,
                 ids::CALC_CAPTURE,
             ];
-            for id in (ids::SCREEN_SCALE_BASE..=ids::CALC_HOTKEY).filter(|id| ids::is_widget_setting(*id)) {
+            for id in (ids::SCREEN_SCALE_BASE..=ids::MONITOR_SRC_CORETEMP).filter(|id| ids::is_widget_setting(*id)) {
                 let (mut s, mut w, mut m, mut c) =
                     (ScreenMirrorSettings::default(), WebcamSettings::default(), MonitorSettings::default(), CalculatorSettings::default());
                 if !apply(&mut s, &mut w, &mut m, &mut c, id) {

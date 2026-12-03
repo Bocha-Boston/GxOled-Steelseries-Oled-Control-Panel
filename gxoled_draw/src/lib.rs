@@ -9,6 +9,7 @@ mod faces_data;
 pub mod gfx;
 pub mod media;
 pub mod monitor;
+pub mod volume;
 
 use anyhow::{Context, bail};
 use chrono::{Local, Timelike};
@@ -283,8 +284,6 @@ pub enum DrawLayer {
         y_offset: isize,
         media_visible: bool,
         turkish: bool,
-        /// The playing media, for a style that shows its progress (Minimal Pill).
-        media: Option<Arc<media::MediaSnapshot>>,
     },
     /// A media style (`media.rs`) on the whole screen, redrawn every frame (the position moves, titles scroll).
     Media {
@@ -303,6 +302,22 @@ pub enum DrawLayer {
         bitmap: Arc<Bitmap>,
         y: isize,
     },
+    /// The newest frame of a source that runs on a thread of its own (v0.9.0). Drawn by the render thread, so it
+    /// keeps moving while the application's loop waits in a window loop (a dragged window, a menu, a dialog).
+    Live(LiveFrame),
+}
+
+/// The newest frame of a frame source, shared between its thread and the render thread.
+#[derive(Clone, Default)]
+pub struct LiveFrame(Arc<Mutex<Option<Arc<Bitmap>>>>);
+
+impl LiveFrame {
+    pub fn set(&self, frame: Arc<Bitmap>) {
+        *self.0.lock() = Some(frame);
+    }
+    pub fn get(&self) -> Option<Arc<Bitmap>> {
+        self.0.lock().clone()
+    }
 }
 
 pub enum ShiftMode {
@@ -602,20 +617,10 @@ fn run_draw_device_thread(
             for (_, state) in layers.iter_mut() {
                 match &state.layer {
                     DrawLayer::Image { bitmap, x, y } => screen.blit(bitmap, x + shift_x, y + shift_y, false),
-                    DrawLayer::Clock {
-                        style,
-                        twelve_hour,
-                        x_offset,
-                        y_offset,
-                        media_visible,
-                        turkish,
-                        media: Some(media),
-                    } if *style == ClockStyle::Design(designs::Design::MinimalPill) => {
-                        // The bar follows the media and the title scrolls: drawn every frame, not once a second.
-                        let texter = texter.lock();
-                        let pill = media.pill(Instant::now());
-                        let bitmap = designs::render(designs::Design::MinimalPill, Local::now(), *twelve_hour, *turkish, Some(&pill));
-                        place_clock(&mut screen, &texter, *style, *media_visible, &bitmap, (*x_offset, *y_offset), (shift_x, shift_y));
+                    DrawLayer::Live(live) => {
+                        if let Some(bitmap) = live.get() {
+                            screen.blit(&bitmap, shift_x, shift_y, false);
+                        }
                     }
                     DrawLayer::Media { style, media } => {
                         let bitmap = media::render(*style, &media.frame(Instant::now()));
@@ -628,7 +633,6 @@ fn run_draw_device_thread(
                         y_offset,
                         media_visible,
                         turkish,
-                        media: _,
                     } => {
                         let texter = texter.lock();
                         let now = Local::now();
@@ -872,6 +876,19 @@ fn analog_clock_bitmap(style: ClockStyle, now: chrono::DateTime<Local>, size: us
 
 type PreviewTap = Arc<Mutex<Option<(Bitmap, Instant)>>>;
 
+/// A handle to the frame the render thread composed most recently (see [`DrawDevice::latest_frame`]); it can be
+/// read where the `DrawDevice` cannot be reached, e.g. from a window procedure during a window loop.
+#[derive(Clone)]
+pub struct FrameTap(PreviewTap);
+
+impl FrameTap {
+    pub fn latest(&self, max_age: Duration) -> Option<Bitmap> {
+        let guard = self.0.lock();
+        let (bitmap, at) = guard.as_ref()?;
+        (at.elapsed() <= max_age).then(|| bitmap.clone())
+    }
+}
+
 /// Draw a clock onto `screen` the way it appears on the OLED: centred horizontally and vertically for its style,
 /// moved by the burn-in offsets and finally by the OLED pixel shift.
 #[allow(clippy::too_many_arguments)]
@@ -997,7 +1014,7 @@ fn render_clock_bitmap(
         ClockStyle::AnalogRound => analog_clock_bitmap(style, now, if media_visible { 32 } else { 54 }),
         ClockStyle::AnalogSquare => analog_clock_bitmap(style, now, if media_visible { 32 } else { 54 }),
         ClockStyle::CasioF91W => casio::render(now, twelve_hour, turkish),
-        ClockStyle::Design(design) => designs::render(design, now, twelve_hour, turkish, None),
+        ClockStyle::Design(design) => designs::render(design, now, twelve_hour, turkish),
     }
 }
 
@@ -1042,9 +1059,10 @@ impl DrawDevice {
     /// The frame the render thread composed most recently, if it is no older than `max_age`. `None` while the
     /// device is disconnected, while the base station shows its own volume screen, or before the first frame.
     pub fn latest_frame(&self, max_age: Duration) -> Option<Bitmap> {
-        let guard = self.preview.lock();
-        let (bitmap, at) = guard.as_ref()?;
-        (at.elapsed() <= max_age).then(|| bitmap.clone())
+        self.frame_tap().latest(max_age)
+    }
+    pub fn frame_tap(&self) -> FrameTap {
+        FrameTap(self.preview.clone())
     }
     /// What the OLED shows for a clock without media or notifications, for when no device frame is available.
     pub fn clock_screen(
@@ -1401,7 +1419,7 @@ mod preview_tests {
         ClockStyle::Design(designs::Design::RightCalendar),
         ClockStyle::Design(designs::Design::ModernAnalog),
         ClockStyle::Design(designs::Design::ModernSquare),
-        ClockStyle::Design(designs::Design::MinimalPill),
+        ClockStyle::Design(designs::Design::Segment),
     ];
 
     #[test]
@@ -1456,8 +1474,10 @@ mod preview_tests {
         let texter = TextRenderer::new_pixel_operator();
         for style in STYLES {
             let a = render_clock_screen(&texter, 128, 64, style, false, false, false, at(15, 47, 33), (0, 0));
-            let b = render_clock_screen(&texter, 128, 64, style, false, false, false, at(15, 47, 34), (0, 0));
-            assert!(a != b, "{style:?} does not change from one second to the next");
+            // Segment shows hours and minutes only.
+            let later = if style == ClockStyle::Design(designs::Design::Segment) { at(15, 48, 33) } else { at(15, 47, 34) };
+            let b = render_clock_screen(&texter, 128, 64, style, false, false, false, later, (0, 0));
+            assert!(a != b, "{style:?} does not change with the time");
         }
     }
 

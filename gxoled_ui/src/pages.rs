@@ -382,7 +382,7 @@ fn clock(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
         (ids::STYLE_RIGHT_CAL, s(c, "Right Calendar", "Takvimli Sağ")),
         (ids::STYLE_MODERN_ANALOG, s(c, "Modern Analog", "Modern Analog")),
         (ids::STYLE_MODERN_SQUARE, s(c, "Modern Square", "Modern Kare")),
-        (ids::STYLE_PILL, s(c, "Minimal Pill", "Minimal Çerçeve")),
+        (ids::STYLE_SEGMENT, s(c, "Segment", "Segment")),
     ];
     let title = c.t("Clock style", "Saat tarzı");
     let card = gallery(c, l, y, "watch", Tone::Orange, title, &styles);
@@ -623,12 +623,6 @@ fn gif_studio(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let status_h = if status.is_empty() { 0.0 } else { 30.0 };
     let card = Rect::new(l.lx, y, l.lw, 79.0 + name_h + dh + 20.0 + 44.0 + 12.0 + 44.0 + status_h + 24.0);
     let by = c.card(card, "image-play", Tone::Blue, c.t("GIF Library", "GIF Kitaplığı"));
-    if loaded {
-        // Small "eject": removes this GIF and puts the sample back (paused, Cover).
-        let label = c.t("Remove", "Kaldır");
-        let ew = (c.eng.text_width(label, 15.0, 600, 0.0) + 22.0 + 30.0).max(96.0);
-        c.button(Rect::new(card.right() - 24.0 - ew, card.y + 24.0, ew, 35.0), ids::STUDIO_EJECT, label, ButtonKind::Secondary, Some("x"));
-    }
     let mut ty = by - 4.0;
     if loaded {
         let text = c.p.text;
@@ -670,6 +664,8 @@ fn gif_studio(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let (src_cap, oled_cap) = (up(c, c.t("Source", "Kaynak")), up(c, c.t("OLED result", "OLED sonucu")));
     c.sc.text_mid(x, by - 4.0, &src_cap, &Text::new(12.0, 600, muted).spaced(1.5));
     c.sc.text_mid(x + pane_w + 16.0, by - 4.0, &oled_cap, &Text::new(12.0, 600, muted).spaced(1.5));
+    // A small red trash can above the source picture: removes this GIF and puts the sample back (paused, Cover).
+    c.danger_icon_button(Rect::new(x + pane_w - 28.0, by - 18.0, 28.0, 28.0), ids::STUDIO_EJECT, "trash-2");
     let (oled_bg, oled_border) = (c.p.oled_bg, c.p.oled_border);
     for (i, kind) in [OverlayKind::StudioSource, OverlayKind::StudioMono].into_iter().enumerate() {
         let r = Rect::new(x + i as f32 * (pane_w + 16.0), by + 18.0, pane_w, pane_h);
@@ -957,29 +953,21 @@ fn media(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let styles = [
         (ids::MEDIA_STYLE_BASE, st(c, "Classic text", "Klasik metin")),
         (ids::MEDIA_STYLE_BASE + 1, "Modern Card".to_owned()),
-        (ids::MEDIA_STYLE_BASE + 2, "Compact Bar".to_owned()),
-        (ids::MEDIA_STYLE_BASE + 3, "Centered Studio".to_owned()),
-        (ids::MEDIA_STYLE_BASE + 4, "Ultra Minimal".to_owned()),
+        (ids::MEDIA_STYLE_BASE + 2, "Centered Studio".to_owned()),
     ];
     let title = c.t("Media style", "Medya görünümü");
     let gal = gallery(c, l, v.bottom() + GAP, "list-music", Tone::Green, title, &styles);
     let y2 = gal.bottom() + GAP;
     let items = [
-        c.t("Media replaces the clock while music is playing.", "Müzik çalarken medya ekranı saatin yerine geçer."),
+        c.t("While music plays, the media screen takes the place of the clock; the clock returns when it stops.", "Müzik çalarken medya ekranı saatin yerini alır; müzik durunca saat geri gelir."),
         c.t(
-            "The styles show the progress (elapsed / total time) when the player reports it: Spotify, browsers with YouTube or Netflix, the Media Player app and most players do; VLC 3 does not report to Windows' media controls.",
-            "Görünümler, oynatıcı bildiriyorsa ilerlemeyi (geçen / toplam süre) gösterir: Spotify, YouTube veya Netflix açık tarayıcılar, Medya Oynatıcı uygulaması ve çoğu oynatıcı bildirir; VLC 3 Windows medya denetimlerine bildirmez.",
+            "With the visualizer on, the sound spectrum is shown; a new track first shows its title for 5 seconds.",
+            "Görselleştirici açıksa sesin spektrumu görünür; yeni parçanın adı önce 5 saniye gösterilir.",
         ),
         c.t(
-            "The Minimal Pill clock style shows the media itself: its bottom bar follows the progress and the title appears under the time; the visualizer stays off while it is chosen.",
-            "Minimal Çerçeve saat tarzı medyayı kendisi gösterir: alttaki çubuk ilerlemeyi izler, başlık saatin altında görünür; bu tarz seçiliyken görselleştirici kapalı kalır.",
+            "Elapsed / total time appears when the player reports it (Spotify, browsers and most players do; VLC 3 does not).",
+            "Geçen / toplam süre, oynatıcı bildiriyorsa görünür (Spotify, tarayıcılar ve çoğu oynatıcı bildirir; VLC 3 bildirmez).",
         ),
-        c.t(
-            "With the visualizer on, the OLED shows the spectrum of what you hear; with both on, a new track shows its title and artist for 5 seconds first.",
-            "Görselleştirici açıkken OLED duyduğunuz sesin spektrumunu gösterir; ikisi de açıksa yeni parçanın başlığı ve sanatçısı önce 5 saniye görünür.",
-        ),
-        c.t("The clock returns when playback stops.", "Oynatma bittiğinde saat geri döner."),
-        c.t("Animations, GIFs and widgets stay exclusive and are never interrupted.", "Animasyonlar, GIF'ler ve eklentiler ayrı çalışır, kesilmez."),
     ];
     let text_w = l.lw - 48.0 - 34.0;
     let heights: Vec<f32> = items.iter().map(|s| c.paragraph_height(text_w, s, 15.0).max(24.0)).collect();
@@ -1141,8 +1129,8 @@ fn widgets(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     // ── System Monitor (v0.8.0) ──
     let running = c.checked(ids::WIDGET_MONITOR_ON);
     let desc = c.t(
-        "CPU, GPU and memory load and temperatures, and the frame rate of the running game. GxOled measures the load itself; temperatures and FPS come from a sensor app you run: HWiNFO, AIDA64, LibreHardwareMonitor or RivaTuner Statistics Server. A value nobody provides shows as --.",
-        "CPU, GPU ve bellek yükü ile sıcaklıklar ve çalışan oyunun kare hızı. Yükü GxOled kendisi ölçer; sıcaklık ve FPS çalıştırdığınız bir sensör uygulamasından gelir: HWiNFO, AIDA64, LibreHardwareMonitor veya RivaTuner Statistics Server. Hiçbir uygulamanın vermediği bir değer -- olarak görünür.",
+        "CPU, GPU and memory load and temperatures, and the frame rate of the running game. GxOled measures the load (and an NVIDIA GPU's temperature) itself. Windows gives other programs no CPU temperature: it comes from a sensor app you run — MSI Afterburner, Core Temp, HWiNFO, AIDA64 or LibreHardwareMonitor; FPS from RivaTuner (RTSS). A value nobody provides shows as --.",
+        "CPU, GPU ve bellek yükü ile sıcaklıklar ve çalışan oyunun kare hızı. Yükü (ve NVIDIA ekran kartının sıcaklığını) GxOled kendisi ölçer. Windows işlemci sıcaklığını diğer programlara vermez: çalıştırdığınız bir sensör uygulamasından gelir — MSI Afterburner, Core Temp, HWiNFO, AIDA64 veya LibreHardwareMonitor; FPS ise RivaTuner'dan (RTSS). Hiçbir uygulamanın vermediği bir değer -- olarak görünür.",
     );
     let desc_h = c.paragraph_height(text_w, desc, 14.0);
     let mstyles = [
@@ -1159,13 +1147,14 @@ fn widgets(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
             (ids::MONITOR_SRC_HWINFO, "HWiNFO".to_owned(), Some("thermometer")),
             (ids::MONITOR_SRC_AIDA64, "AIDA64".to_owned(), Some("thermometer")),
             (ids::MONITOR_SRC_LHM, "LibreHardwareMonitor".to_owned(), Some("thermometer")),
-            (ids::MONITOR_SRC_RTSS, "RivaTuner (RTSS)".to_owned(), Some("gauge")),
+            (ids::MONITOR_SRC_RTSS, "Afterburner / RTSS".to_owned(), Some("gauge")),
+            (ids::MONITOR_SRC_CORETEMP, "Core Temp".to_owned(), Some("thermometer")),
         ],
         2,
     );
     let note = c.t(
-        "HWiNFO: Settings → Shared Memory Support. AIDA64: Preferences → External Applications → Enable shared memory. LibreHardwareMonitor: Options → Remote Web Server → Run (port 8085, read on this PC only). RTSS: just run it. CPUID HWMonitor offers no interface other programs can read.",
-        "HWiNFO: Ayarlar → Shared Memory Support. AIDA64: Preferences → External Applications → Enable shared memory. LibreHardwareMonitor: Options → Remote Web Server → Run (8085 portu, yalnızca bu bilgisayarda okunur). RTSS: çalıştırmanız yeterli. CPUID HWMonitor başka programların okuyabileceği bir arayüz sunmaz.",
+        "MSI Afterburner: Settings → Monitoring → tick CPU temperature. Core Temp, RTSS: just run them. HWiNFO: Settings → Shared Memory Support (the free version turns it off after 12 hours). AIDA64: Preferences → External Applications → Enable shared memory. LibreHardwareMonitor: Options → Remote Web Server → Run (port 8085, read on this PC only). CPUID HWMonitor offers no interface other programs can read.",
+        "MSI Afterburner: Ayarlar → İzleme → CPU sıcaklığını işaretleyin. Core Temp, RTSS: çalıştırmanız yeterli. HWiNFO: Ayarlar → Shared Memory Support (ücretsiz sürüm 12 saat sonra kapatır). AIDA64: Preferences → External Applications → Enable shared memory. LibreHardwareMonitor: Options → Remote Web Server → Run (8085 portu, yalnızca bu bilgisayarda okunur). CPUID HWMonitor başka programların okuyabileceği bir arayüz sunmaz.",
     );
     let note_h = c.paragraph_height(text_w, note, 13.0);
     let card = Rect::new(l.lx, bottom, l.lw, widget_card_height(desc_h, &[&extra, &sources]) + note_h + 12.0);
@@ -1178,6 +1167,19 @@ fn widgets(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let title = c.t("System monitor style", "Sistem monitörü görünümü");
     let gal = gallery(c, l, card.bottom() + GAP, "activity", Tone::Green, title, &mstyles);
     bottom = gal.bottom() + GAP;
+
+    // ── Volume (v0.9.0) ──
+    let running = c.checked(ids::WIDGET_VOLUME_ON);
+    let desc = c.t(
+        "The Windows volume of your default speakers or headphones, and a live left / right level meter of what is playing. Read only: GxOled never changes the volume.",
+        "Varsayılan hoparlör veya kulaklığınızın Windows ses seviyesi ve çalan sesin canlı sol / sağ seviye göstergesi. Yalnızca okur: GxOled ses seviyesini değiştirmez.",
+    );
+    let desc_h = c.paragraph_height(text_w, desc, 14.0);
+    let card = Rect::new(l.lx, bottom, l.lw, widget_card_height(desc_h, &[]));
+    let by = c.card(card, "volume-2", Tone::Blue, c.t("Volume", "Ses seviyesi"));
+    let after = c.paragraph(x, by - 4.0, text_w, desc, 14.0, muted);
+    widget_controls(c, card, x, after + 16.0, text_w, ids::WIDGET_VOLUME, running);
+    bottom = card.bottom() + GAP;
 
     // ── Calculator (v0.8.0) ──
     let running = c.checked(ids::WIDGET_CALC_ON);

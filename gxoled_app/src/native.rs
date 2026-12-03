@@ -1,5 +1,5 @@
-//! Frame sources drawn by GxOled itself on a thread of their own (v0.8.0): the System Monitor and the
-//! Calculator. They hand over whole 128 × 64 frames exactly like the Go helper and the webcam
+//! Frame sources drawn by GxOled itself on a thread of their own: the System Monitor and the Calculator (v0.8.0),
+//! the Volume widget (v0.9.0). They hand over whole 128 × 64 frames exactly like the Go helper and the webcam
 //! (`sources::Feed`), so the main loop treats every widget the same way.
 #![cfg(target_os = "windows")]
 
@@ -9,10 +9,10 @@ use gxoled_lib::Bitmap;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver},
+    mpsc::Receiver,
 };
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The calculator's state lives as long as GxOled runs: stopping and starting the widget keeps the last result.
 pub static CALCULATOR: Mutex<Option<Calculator>> = Mutex::new(None);
@@ -38,22 +38,30 @@ pub struct Runner {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     pub frames: Receiver<Arc<Bitmap>>,
+    pub live: gxoled_draw::LiveFrame,
     _capture: Option<crate::calc_input::Capture>,
 }
 
 impl Runner {
     /// Call `produce` every `every` and send its frame; the first frame comes at once.
-    fn spawn(
+    fn spawn(name: &str, every: Duration, produce: impl FnMut() -> Bitmap + Send + 'static) -> anyhow::Result<Runner> {
+        Self::spawn_with(name, every, move || produce)
+    }
+
+    /// Like [`Runner::spawn`], but the producer is made by `make` on the new thread, so it may hold objects that
+    /// must stay on one thread (COM).
+    fn spawn_with<F: FnMut() -> Bitmap + 'static>(
         name: &str,
         every: Duration,
-        mut produce: impl FnMut() -> Bitmap + Send + 'static,
+        make: impl FnOnce() -> F + Send + 'static,
     ) -> anyhow::Result<Runner> {
         let stop = Arc::new(AtomicBool::new(false));
-        let (tx, frames) = mpsc::sync_channel(2);
+        let (tx, frames, live) = crate::sources::frame_channel();
         let flag = stop.clone();
         let thread = thread::Builder::new().name(name.to_owned()).spawn(move || {
+            let mut produce = make();
             while !flag.load(Ordering::Relaxed) {
-                if tx.try_send(Arc::new(produce())).is_err() && flag.load(Ordering::Relaxed) {
+                if tx.send(Arc::new(produce())).is_err() && flag.load(Ordering::Relaxed) {
                     break;
                 }
                 // Sleep in short steps so a stop is quick.
@@ -69,6 +77,7 @@ impl Runner {
             stop,
             thread: Some(thread),
             frames,
+            live,
             _capture: None,
         })
     }
@@ -93,6 +102,42 @@ impl Runner {
             runner._capture = crate::calc_input::Capture::start();
         }
         Ok(runner)
+    }
+
+    pub fn volume(turkish: bool) -> anyhow::Result<Runner> {
+        use crate::audio::Output;
+        use gxoled_draw::volume::{Meter, VolumeView, render};
+        Self::spawn_with("gxoled-volume", Duration::from_millis(40), move || {
+            crate::audio::init_thread();
+            let mut output: Option<Output> = None;
+            let mut meter = Meter::new();
+            let mut last = Instant::now();
+            let mut next_check = last;
+            move || {
+                let now = Instant::now();
+                // Once a second: open the output again if it was lost or Windows switched to another device.
+                if now >= next_check {
+                    next_check = now + Duration::from_secs(1);
+                    if output.as_ref().is_none_or(Output::changed) {
+                        output = Output::open().ok();
+                    }
+                }
+                let reading = output.as_ref().and_then(|o| o.read().ok());
+                if reading.is_none() {
+                    output = None;
+                }
+                let dt = now.duration_since(last).as_secs_f32();
+                last = now;
+                let view = match reading {
+                    Some(r) => {
+                        meter.update(&r.peaks, dt);
+                        VolumeView { level: Some(r.level), muted: r.muted, channels: meter.channels() }
+                    }
+                    None => VolumeView::default(),
+                };
+                render(&view, turkish)
+            }
+        })
     }
 
     pub fn is_alive(&self) -> bool {

@@ -22,7 +22,7 @@ pub const NEW_PROFILE_NAME: &str = "New Profile";
 
 /// The widget types an animation profile may use: the Go helper's `visualTypes`. They draw procedurally or show
 /// local state of this PC; none reads the screen, records the sound or reaches the network.
-pub const ALLOWED_TYPES: [&str; 21] = [
+pub const ALLOWED_TYPES: [&str; 31] = [
     "matrix",
     "hyperspace",
     "starwars_intro",
@@ -32,6 +32,16 @@ pub const ALLOWED_TYPES: [&str; 21] = [
     "gx_snow",
     "gx_pong",
     "gx_bounce",
+    "gx_fireworks",
+    "gx_snake",
+    "gx_breakout",
+    "gx_blocks",
+    "gx_plasma",
+    "gx_wireframe",
+    "gx_rain",
+    "gx_lava",
+    "gx_maze",
+    "gx_aquarium",
     "clock",
     "cpu",
     "memory",
@@ -79,21 +89,16 @@ pub fn default_text(a: GoAnimation) -> &'static str {
         GoAnimation::Snowfall => profile!("gx_snow.json"),
         GoAnimation::Pong => profile!("gx_pong.json"),
         GoAnimation::Bounce => profile!("gx_bounce.json"),
-        GoAnimation::MatrixClock => profile!("gx_matrix_clock.json"),
-        GoAnimation::FireClock => profile!("gx_fire_clock.json"),
-        GoAnimation::SegmentClock => profile!("clock.json"),
-        GoAnimation::AnalogClock => profile!("gx_clock_analog.json"),
-        GoAnimation::BinaryClock => profile!("gx_clock_binary.json"),
-        GoAnimation::SystemDashboard => profile!("gx_dashboard.json"),
-        GoAnimation::Cpu => profile!("cpu.json"),
-        GoAnimation::Memory => profile!("memory.json"),
-        GoAnimation::Gpu => profile!("gpu.json"),
-        GoAnimation::Disk => profile!("disk.json"),
-        GoAnimation::Network => profile!("network.json"),
-        GoAnimation::Battery => profile!("battery.json"),
-        GoAnimation::Keyboard => profile!("keyboard.json"),
-        GoAnimation::Volume => profile!("volume.json"),
-        GoAnimation::VolumeMeter => profile!("volume_meter.json"),
+        GoAnimation::Fireworks => profile!("gx_fireworks.json"),
+        GoAnimation::Snake => profile!("gx_snake.json"),
+        GoAnimation::Breakout => profile!("gx_breakout.json"),
+        GoAnimation::Blocks => profile!("gx_blocks.json"),
+        GoAnimation::Plasma => profile!("gx_plasma.json"),
+        GoAnimation::Wireframe => profile!("gx_wireframe.json"),
+        GoAnimation::Rain => profile!("gx_rain.json"),
+        GoAnimation::LavaLamp => profile!("gx_lava.json"),
+        GoAnimation::Maze => profile!("gx_maze.json"),
+        GoAnimation::Aquarium => profile!("gx_aquarium.json"),
         GoAnimation::Custom => NEW_PROFILE,
     }
 }
@@ -135,6 +140,16 @@ pub fn kind_of(value: &Value) -> GoAnimation {
         "gx_snow" => GoAnimation::Snowfall,
         "gx_pong" => GoAnimation::Pong,
         "gx_bounce" => GoAnimation::Bounce,
+        "gx_fireworks" => GoAnimation::Fireworks,
+        "gx_snake" => GoAnimation::Snake,
+        "gx_breakout" => GoAnimation::Breakout,
+        "gx_blocks" => GoAnimation::Blocks,
+        "gx_plasma" => GoAnimation::Plasma,
+        "gx_wireframe" => GoAnimation::Wireframe,
+        "gx_rain" => GoAnimation::Rain,
+        "gx_lava" => GoAnimation::LavaLamp,
+        "gx_maze" => GoAnimation::Maze,
+        "gx_aquarium" => GoAnimation::Aquarium,
         _ => GoAnimation::Custom,
     }
 }
@@ -417,27 +432,7 @@ mod tests {
         for a in GoAnimation::BUILTIN {
             let text = default_text(a);
             let kind = validate(text).unwrap_or_else(|e| panic!("{a:?}: {e}"));
-            let effect = matches!(
-                a,
-                GoAnimation::Matrix
-                    | GoAnimation::Hyperspace
-                    | GoAnimation::StarWars
-                    | GoAnimation::GameOfLife
-                    | GoAnimation::HackerCode
-                    | GoAnimation::Fire
-                    | GoAnimation::Snowfall
-                    | GoAnimation::Pong
-                    | GoAnimation::Bounce
-                    | GoAnimation::MatrixClock
-            );
-            if effect {
-                let first = if a == GoAnimation::MatrixClock {
-                    GoAnimation::Matrix
-                } else {
-                    a
-                };
-                assert_eq!(kind, first, "{a:?}");
-            }
+            assert_eq!(kind, a, "{a:?}");
             assert!(!a.arg().is_empty() && a.arg() != "custom");
         }
         assert_eq!(validate(NEW_PROFILE), Ok(GoAnimation::Custom));

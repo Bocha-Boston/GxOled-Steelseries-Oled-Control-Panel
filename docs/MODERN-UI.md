@@ -85,11 +85,13 @@ See [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
 
 The *GIF Studio* page contains the GIF editor described in [`GIF-STUDIO.md`](GIF-STUDIO.md). Its two previews (source and OLED result) are separate raster regions that are repainted on their own (`Ui::live_rects_px`), like the *Live OLED* mirror, so animating them does not re-render the page. The classic window has no editor; its GIF page still adds and starts/stops GIFs and says where the editor is.
 
-## Widgets page and Media page (v0.7.0, v0.8.0)
+## Widgets page and Media page (v0.7.0 – v0.9.0)
 
 The sidebar has an eighth page, *Widgets* (*Eklentiler*), between *Media* and *About*: Screen Mirror and Webcam Mirror
-(v0.7.0), System Monitor and Calculator (v0.8.0), each with its settings as chips, a start / stop button and a
+(v0.7.0), System Monitor and Calculator (v0.8.0), Volume (v0.9.0), each with its settings as chips, a start / stop button and a
 *Running* badge; the monitor's layouts are shown as small OLED pictures and the calculator has an on-screen keypad. The *Media* page
 has the *Audio Visualizer* switch and, since v0.8.0, a gallery of media styles. The clock gallery shows each style as
-the real OLED picture. Everything is described in [`WIDGETS.md`](WIDGETS.md). The classic window does not have the
+the real OLED picture. While the window is dragged or sized, Windows runs its own message loop; since v0.9.0 a timer
+in that loop keeps the *Live OLED* mirror moving (`Hooks::on_modal_tick`). Everything is described in
+[`WIDGETS.md`](WIDGETS.md). The classic window does not have the
 widgets, the media styles or the monitor (the tray has the widgets).

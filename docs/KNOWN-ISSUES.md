@@ -1,7 +1,7 @@
 # Known issues and limits
 
-*State of v0.8.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0 and v0.8.0 added to the
-list, and limits a user can run into.
+*State of v0.9.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0, v0.8.0 and v0.9.0
+added to the list, and limits a user can run into.
 What *was* fixed is in [`../CHANGELOG.md`](../CHANGELOG.md). Nothing here was tested on a real PC with a base station:
 see [Not verified](#not-verified-on-real-hardware) at the end.
 
@@ -16,7 +16,10 @@ masaüstünde, kamerada ve müzikle denenmedi; derlemeden eklenti yükleyen bir 
 Ekran ve webcam yansıtmanın gerçek bir bilgisayarda çalıştığını proje sahibi bildirdi (v0.8.0 öncesi). v0.8.0: sistem
 izleyicide CPU sıcaklığı ve FPS yalnızca bir sensör uygulamasıyla (RTSS, HWiNFO, AIDA64, LibreHardwareMonitor) gelir;
 HWMonitor desteklenmez; VLC 3 ilerleme bildirmez; OLED_Customizer'ın `widget_89` (Spectrum Ticker) tasarımı ve Lottie
-JSON'ları yoktur. v0.8.0'ın hiçbir yeniliği gerçek bir baz istasyonunda denenmedi.
+JSON'ları yoktur. v0.8.0'ın hiçbir yeniliği gerçek bir baz istasyonunda denenmedi. v0.9.0: CPU sıcaklığı artık MSI
+Afterburner ve Core Temp'ten de okunur; sensör uygulaması yoksa yine `--` görünür. Pencere sürüklenirken OLED ve
+pencerenin OLED aynası akmaya devam eder; saat, medya ve bağlantı denetimi ise sürükleme bitene kadar bekler.
+v0.9.0'ın yenilikleri de gerçek bir baz istasyonunda denenmedi.
 
 ## How this list was made
 
@@ -64,7 +67,10 @@ quality only.
 - **Wayland.** Requests created after start-up are never flushed, and one transient error switches idle tracking off for the
   session while the tray check box stays enabled (`gxoled_app/src/os/linux/`).
 - **Window loops stall the main loop.** While a title-bar drag, a message box, a file dialog or a tray pop-up is open, the
-  clock, media and hot-plug handling wait. There is no `WM_QUERYENDSESSION` / `WM_ENDSESSION` handling, so log-off or
+  main loop waits. Since v0.9.0 the render thread draws the frames of animations and widgets itself, so the OLED keeps
+  moving, and the modern window's OLED mirror is refreshed from a timer while it is dragged or sized; what still waits
+  until the loop runs again: a change of the clock's burn-in position, the media screen's track change, hot-plug
+  handling, the classic window's mirror, and the watchdog that restarts a stopped source. There is no `WM_QUERYENDSESSION` / `WM_ENDSESSION` handling, so log-off or
   shut-down skips the *when GxOled closes* action and the last frame may stay on the OLED (low confidence).
 
 ## Classic settings window (Windows)
@@ -194,14 +200,17 @@ quality only.
 - **Not in this release:** third-party plugin packages that add new effects without rebuilding GxOled. (System monitors
   and SteelClock's CPU / GPU / memory / network / disk widgets came in v0.8.0.) See `docs/WIDGETS.md`.
 
-## System monitor, calculator, media styles and animations (v0.8.0)
+## System monitor, calculator, volume, media styles and animations (v0.8.0 – v0.9.0)
 
 - **CPU temperature and the frame rate need a sensor app.** Windows gives a normal program no CPU temperature; GxOled
-  reads it from HWiNFO, AIDA64 or LibreHardwareMonitor / OpenHardwareMonitor only while one of them runs with its
-  sharing switched on, and the frame rate only from RTSS. Without them those values show `--`. HWiNFO's free version
-  switches its shared memory off after 12 hours. The sensor names GxOled looks for (e.g. "CPU Package", "Tctl/Tdie",
-  "GPU Temperature") are the common ones; an unusual board or a translated sensor app can name them differently, and
-  then the value stays `--`. Which sensor of several is used is GxOled's choice (the first match), not the user's.
+  reads it from MSI Afterburner, Core Temp (both since v0.9.0), HWiNFO, AIDA64 or LibreHardwareMonitor /
+  OpenHardwareMonitor only while one of them runs with its sharing switched on, and the frame rate from RTSS,
+  Afterburner, HWiNFO or AIDA64. Without them those values show `--` — GxOled does not install a kernel driver and does
+  not show the ACPI "thermal zone" (on most desktops a fixed, made-up value). HWiNFO's free version switches its shared
+  memory off after 12 hours. The sensor names GxOled looks for (Afterburner: "CPU temperature" or "CPU1 temperature" …;
+  HWiNFO: "CPU Package", "CPU (Tctl/Tdie)", … "Core Max", the board's "CPU") are the English originals; a sensor that
+  is named differently is not found. Which sensor of several is used is GxOled's choice, not the user's. The Afterburner
+  and Core Temp layouts were written from their published SDK headers and tested with constructed data only.
 - **FPS only for the window in front:** RTSS also measures browsers and chat apps; GxOled shows the frame rate only
   when the program in the foreground is one RTSS measures, so a game on a second monitor while you type elsewhere
   shows `--`.
@@ -231,8 +240,15 @@ quality only.
 - **Profiles from SteelClock:** widgets that need the internet or read other programs (weather, Telegram, Spotify,
   hwmon, clipboard …) are removed on import and named. **Lottie** JSON files are not SteelClock profiles; convert one to
   a GIF for GIF Studio. A new effect still needs new code in the helper.
-- **Classic settings window:** has the new clock styles and every animation, but not the media styles, the system
-  monitor or the calculator (modern window and tray only).
+- **Classic settings window:** has the clock styles and every animation (in its profile list), but not the media
+  styles or the widgets (modern window and tray only).
+- **Volume widget (v0.9.0):** shows the default output device of the *console* role (what the Windows volume flyout
+  shows); a program routed to another device is not measured. The meter is Windows' peak meter of that device: with
+  exclusive-mode audio (some games, ASIO) it can stay low. A change of the default device is followed within a second.
+- **Pixel shift and full-screen frames:** the *High* shift moves every frame up to 4 px. GxOled's own widget screens
+  (System Monitor, Calculator, Volume) keep 4 px clear of the edges since v0.9.0; SteelClock animations, imported
+  profiles, the Screen / Webcam Mirror and the clock designs that use the whole width can lose up to 4 px at an edge in
+  some shift phases. *Low* (1 px) or *Off* avoids it.
 
 ## Release page
 
@@ -259,7 +275,9 @@ mirrors on a real desktop and camera (the owner has since reported that both mir
 on the real OLED and with real software: the six clock designs and the Casio thumbnail, the media styles with real players (YouTube,
 Netflix, Spotify, VLC), the system monitor with each sensor app (HWiNFO, AIDA64, LibreHardwareMonitor, RTSS), NVML on a real NVIDIA card,
 the GPU counters on AMD / Intel, the calculator's keypad hook and Ctrl+Insert, the new animations and presets on the panel, and the
-renamed profiles and GIF Studio's *Remove* button on a real desktop; file dialogs, DPI changes between monitors, DWM caption colours and the
+renamed profiles and GIF Studio's *Remove* button on a real desktop; everything new in v0.9.0 on the real OLED and with real software:
+the ten new animations, the Segment clock style, the Volume widget with real audio devices, MSI Afterburner and Core Temp as CPU
+temperature sources, the OLED and mirror during a window drag, the red trash button in GIF Studio; file dialogs, DPI changes between monitors, DWM caption colours and the
 native text control on a real desktop; the Nova Elite (`2244`, unofficial) and the Windows information-collection writes; the OSD hand-off
 timing. GGIF-Studio's own repository could not be fetched during the audit, so "faithful to GGIF-Studio" rests on the documented option set
 and algorithm, not on a line-by-line comparison.
