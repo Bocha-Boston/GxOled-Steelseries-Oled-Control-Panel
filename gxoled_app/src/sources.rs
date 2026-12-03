@@ -191,12 +191,12 @@ mod tests {
         assert_eq!(desired(&c, true), before);
         c.calculator.capture_numpad = !c.calculator.capture_numpad;
         assert_ne!(desired(&c, true), before);
-        c.widget = Some(WidgetKind::Volume);
-        assert_eq!(desired(&c, true), Some(Source::Volume(false)));
-        assert!(Source::Volume(false).is_widget() && Source::Monitor(c.monitor).is_widget());
-        assert!(!Source::Visualizer.is_widget() && !Source::Animation(GoAnimation::Fire, None).is_widget());
         c.language = crate::ConfigLanguage::Turkish;
         assert!(matches!(desired(&c, true), Some(Source::Calculator(_, true))));
+        c.widget = Some(WidgetKind::Volume);
+        assert_eq!(desired(&c, true), Some(Source::Volume(true)), "the volume screen follows the language");
+        assert!(Source::Volume(false).is_widget() && Source::Monitor(c.monitor).is_widget());
+        assert!(!Source::Visualizer.is_widget() && !Source::Animation(GoAnimation::Fire, None).is_widget());
     }
 
     #[test]
