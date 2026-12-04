@@ -8,7 +8,8 @@ https://github.com/pozitronik/steelclock-go (GPL-3.0, the same licence as GxOled
 - `internal/widget/{matrix,hyperspace,gameoflife,starwarsintro}/*.go`: the first four effects, from the source
   archive the maintainer supplied (SteelClock v1.7.6.2), including upstream unit tests.
 - `internal/widget/{hackercode,audiovisualizer,screenmirror}/*.go` (v0.7.0): Hacker Code, Audio Visualizer and Screen
-  Mirror, from upstream commit `bcdee39` (2026-11), including upstream unit tests.
+  Mirror, from upstream commit `bcdee39` (2026-11), including upstream unit tests (the visualizer's Windows capture
+  was changed since, see below).
 - `internal/widget/error.go` ("NO AUDIO" placeholder), `internal/shared/**`, `internal/wca/*.go`,
   `internal/bitmap/text.go`: the helpers those three widgets need, from the same commit.
 - `internal/bitmap/{draw.go,internal_font.go,segment.go,image.go}` and `internal/bitmap/glyphs/*.go`: upstream
@@ -36,6 +37,12 @@ https://github.com/pozitronik/steelclock-go (GPL-3.0, the same licence as GxOled
   per fixed drive, read-only, a drive that cannot be opened is skipped) instead of gopsutil's `disk` package, whose
   `init()` writes `HKLM\SYSTEM\CurrentControlSet\Services\PartMgr\EnableCounterForIoctl` when the helper starts;
   `disk_other.go` keeps gopsutil on the other platforms. gopsutil's `disk` package is not linked into the Windows helper.
+- `internal/widget/audiovisualizer/audio_visualizer_windows.go` (each change marked "GxOled"): the loopback capture
+  reads the mix format's channel count instead of assuming stereo (SteelSeries Sonar's outputs are 7.1 at 96 kHz),
+  appends a packet flagged `AUDCLNT_BUFFERFLAGS_SILENT` as zeros without reading it, compensates with the captured
+  output's own volume, and moves to the loudest active output (peak meters) when the captured one stays silent for
+  1.5 s, since Sonar, Voicemeeter or a per-app output can leave the default output silent while music plays. The logic
+  without Windows code is in GxOled's `follow.go` with its tests (`follow_test.go`).
 - GxOled's own code: `internal/widget/gxeffects` and its profiles `gx_*.json` — v0.8.0: Fire `gx_fire`, Snowfall
   `gx_snow`, Pong `gx_pong`, Bounce `gx_bounce` (`gxeffects.go`); v0.9.0: Fireworks `gx_fireworks`, Rain `gx_rain`,
   Aquarium `gx_aquarium`, Lava Lamp `gx_lava`, Plasma `gx_plasma`, 3D Wireframe `gx_wireframe` (`scenes.go`) and the

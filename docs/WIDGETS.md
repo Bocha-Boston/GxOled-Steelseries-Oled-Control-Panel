@@ -130,8 +130,11 @@ setting blocks desktop apps, the camera cannot be opened and GxOled says so and 
 
 ## Audio Visualizer
 
-SteelClock's widget with SteelClock's 128 × 64 profile, unchanged: 32 bars, logarithmic frequency scale, smoothing,
+SteelClock's widget with SteelClock's 128 × 64 profile: 32 bars, logarithmic frequency scale, smoothing,
 frequency compensation, dynamic scaling and peak hold, from a WASAPI loopback capture of the default output device.
+When that output stays silent for 1.5 seconds while another one plays (SteelSeries Sonar sends music to its *Media*
+output, not to the default *Gaming* one; Voicemeeter; an app sent to another output), the capture moves to the loudest
+output that plays. Any channel layout of the output is read (stereo, 5.1, 7.1: the front left and right are used).
 It runs while the Windows media session reports *playing* (the trigger *Show media metadata* uses). With both switches
 on, a new track shows title and artist (in the chosen media style) for 5 seconds, then the visualizer. Sound that does
 not come from a media session (a game, a video call) shows no visualizer, because nothing reports "playing".
