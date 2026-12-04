@@ -2,7 +2,8 @@
 //!
 //! GxOled measures what Windows tells every program without special rights: CPU load (`GetSystemTimes`), memory
 //! (`GlobalMemoryStatusEx`) and GPU load (the "GPU Engine" performance counters, any vendor), plus the NVIDIA
-//! driver's own library for GPU temperature and load (`nvml.dll`, loaded from System32 only). Everything else —
+//! driver's own library for GPU temperature and load (`nvml.dll`) and the AMD driver's for a Radeon's temperature
+//! (`atiadlxx.dll`), both loaded from System32 only. Everything else —
 //! CPU temperature above all, and the frame rate — needs a sensor app that already runs with the necessary rights
 //! and publishes its readings for other programs:
 //!
@@ -520,6 +521,43 @@ pub fn parse_lhm(json: &serde_json::Value) -> Option<Readings> {
     })
 }
 
+// ───────────────────────── AMD Display Library ─────────────────────────
+
+/// Sensor numbers of ADL's sensor log (`ADL_PMLOG_SENSORS` in the ADL SDK's `adl_defines.h`).
+mod pmlog {
+    pub const SENSORS: usize = 256;
+    pub const TEMPERATURE_EDGE: usize = 8;
+    pub const TEMPERATURE_GFX: usize = 28;
+}
+
+/// One adapter as ADL lists it. ADL lists every GPU once per display output, under several indices.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AdlAdapter {
+    pub index: i32,
+    pub present: bool,
+    /// `ADL_ASIC_DISCRETE`: a graphics card, not the GPU built into the processor.
+    pub discrete: bool,
+}
+
+/// The adapter whose temperature the OLED shows: the first graphics card, or the integrated GPU when there is none.
+pub fn adl_pick(adapters: &[AdlAdapter]) -> Option<i32> {
+    let present = || adapters.iter().filter(|a| a.present);
+    present()
+        .find(|a| a.discrete)
+        .or_else(|| present().next())
+        .map(|a| a.index)
+}
+
+/// The GPU temperature in ADL's sensor log (`[supported, value]` per sensor): the edge sensor, the figure AMD's own
+/// software shows. An integrated GPU has none and reports its graphics block instead.
+pub fn adl_gpu_temp(log: &[[i32; 2]]) -> Option<f32> {
+    [pmlog::TEMPERATURE_EDGE, pmlog::TEMPERATURE_GFX]
+        .into_iter()
+        .filter_map(|i| log.get(i))
+        .find(|s| s[0] != 0)
+        .and_then(|s| sane(s[1] as f64, 1.0, 150.0))
+}
+
 /// The memory a CPU-load sample needs: idle, kernel (includes idle) and user time from `GetSystemTimes`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CpuTimes {
@@ -590,8 +628,8 @@ mod win {
         System::{
             LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
             Memory::{
-                FILE_MAP_READ, MEM_COMMIT, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, PAGE_GUARD,
-                PAGE_NOACCESS, UnmapViewOfFile, VirtualQuery,
+                FILE_MAP_READ, GetProcessHeap, HeapAlloc, MEM_COMMIT, MEMORY_BASIC_INFORMATION, MapViewOfFile,
+                OpenFileMappingW, PAGE_GUARD, PAGE_NOACCESS, UnmapViewOfFile, VirtualQuery,
             },
             Performance::{
                 PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
@@ -757,6 +795,146 @@ mod win {
         }
     }
 
+    /// `AdapterInfo` of the ADL SDK (`adl_structures.h`, Windows layout). Every field is needed for the layout,
+    /// only a few are read.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct AdlAdapterInfo {
+        size: i32,
+        index: i32,
+        udid: [u8; 256],
+        bus: i32,
+        device: i32,
+        function: i32,
+        vendor: i32,
+        name: [u8; 256],
+        display_name: [u8; 256],
+        present: i32,
+        exist: i32,
+        driver_path: [u8; 256],
+        driver_path_ext: [u8; 256],
+        pnp: [u8; 256],
+        os_display_index: i32,
+    }
+
+    /// `ADLPMLogDataOutput` of the ADL SDK: `[supported, value]` per sensor.
+    #[repr(C)]
+    struct AdlPmLog {
+        size: i32,
+        sensors: [[i32; 2]; pmlog::SENSORS],
+    }
+
+    const _: () = assert!(std::mem::size_of::<AdlAdapterInfo>() == 1572 && std::mem::size_of::<AdlPmLog>() == 2052);
+
+    type AdlContext = *mut core::ffi::c_void;
+    type AdlAlloc = unsafe extern "system" fn(i32) -> *mut core::ffi::c_void;
+
+    /// `ADL2_Main_Control_Create` requires an allocator for the answers ADL returns in memory of its own. None of the
+    /// calls made here returns such an answer, so nothing allocated here needs to be freed.
+    unsafe extern "system" fn adl_alloc(size: i32) -> *mut core::ffi::c_void {
+        unsafe { HeapAlloc(GetProcessHeap(), 0, size.max(0) as usize) }
+    }
+
+    /// The AMD Display Library of the installed Radeon driver, loaded and initialised once per run like NVML. Only
+    /// its sensor log is read; nothing is changed on the card.
+    struct Adl {
+        _lib: HMODULE,
+        context: AdlContext,
+        adapter: i32,
+        query: unsafe extern "C" fn(AdlContext, i32, *mut AdlPmLog) -> i32,
+        /// One query at a time: a System Monitor that is being replaced can still be reading (`native.rs`).
+        lock: std::sync::Mutex<()>,
+    }
+
+    // SAFETY: the context is only passed to ADL, and the queries on it are serialised by `lock`.
+    unsafe impl Send for Adl {}
+    unsafe impl Sync for Adl {}
+
+    static ADL: std::sync::OnceLock<Option<Adl>> = std::sync::OnceLock::new();
+
+    impl Adl {
+        fn get() -> Option<&'static Adl> {
+            ADL.get_or_init(Adl::load).as_ref()
+        }
+
+        fn load() -> Option<Adl> {
+            unsafe {
+                // System32 only, like nvml.dll. The 64-bit driver's name; a 32-bit build finds nothing and shows --.
+                let lib = LoadLibraryExW(
+                    wide("atiadlxx.dll").as_ptr(),
+                    std::ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                );
+                if lib.is_null() {
+                    return None;
+                }
+                let sym = |name: &[u8]| GetProcAddress(lib, name.as_ptr());
+                let create: unsafe extern "C" fn(AdlAlloc, i32, *mut AdlContext) -> i32 =
+                    std::mem::transmute(sym(b"ADL2_Main_Control_Create\0")?);
+                let destroy: unsafe extern "C" fn(AdlContext) -> i32 =
+                    std::mem::transmute(sym(b"ADL2_Main_Control_Destroy\0")?);
+                let count: unsafe extern "C" fn(AdlContext, *mut i32) -> i32 =
+                    std::mem::transmute(sym(b"ADL2_Adapter_NumberOfAdapters_Get\0")?);
+                let info: unsafe extern "C" fn(AdlContext, *mut AdlAdapterInfo, i32) -> i32 =
+                    std::mem::transmute(sym(b"ADL2_Adapter_AdapterInfo_Get\0")?);
+                let asic: unsafe extern "C" fn(AdlContext, i32, *mut i32, *mut i32) -> i32 =
+                    std::mem::transmute(sym(b"ADL2_Adapter_ASICFamilyType_Get\0")?);
+                let query = std::mem::transmute(sym(b"ADL2_New_QueryPMLogData_Get\0")?);
+                let mut context = std::ptr::null_mut();
+                // 1: list only the connected adapters.
+                if create(adl_alloc, 1, &mut context) != 0 || context.is_null() {
+                    return None;
+                }
+                let adapter = (|| {
+                    let mut n = 0;
+                    if count(context, &mut n) != 0 || !(1..=64).contains(&n) {
+                        return None;
+                    }
+                    let mut list: Vec<AdlAdapterInfo> = (0..n).map(|_| std::mem::zeroed()).collect();
+                    let bytes = n * std::mem::size_of::<AdlAdapterInfo>() as i32;
+                    if info(context, list.as_mut_ptr(), bytes) != 0 {
+                        return None;
+                    }
+                    let adapters: Vec<AdlAdapter> = list
+                        .iter()
+                        .map(|a| {
+                            let (mut types, mut valid) = (0, 0);
+                            let ok = asic(context, a.index, &mut types, &mut valid) == 0;
+                            AdlAdapter {
+                                index: a.index,
+                                present: a.present != 0,
+                                discrete: ok && types & valid & 1 != 0, // ADL_ASIC_DISCRETE
+                            }
+                        })
+                        .collect();
+                    adl_pick(&adapters)
+                })();
+                let Some(adapter) = adapter else {
+                    destroy(context);
+                    return None;
+                };
+                Some(Adl {
+                    _lib: lib,
+                    context,
+                    adapter,
+                    query,
+                    lock: std::sync::Mutex::new(()),
+                })
+            }
+        }
+
+        fn read(&self) -> Readings {
+            let _one = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut log: AdlPmLog = unsafe { std::mem::zeroed() };
+            log.size = std::mem::size_of::<AdlPmLog>() as i32;
+            let ok = unsafe { (self.query)(self.context, self.adapter, &mut log) } == 0;
+            Readings {
+                gpu_temp: if ok { adl_gpu_temp(&log.sensors) } else { None },
+                ..Readings::default()
+            }
+        }
+    }
+
     /// GPU load of any vendor: the sum of the "3D" engine utilization of all processes (Windows 10 1709+).
     struct GpuCounter {
         query: *mut core::ffi::c_void,
@@ -888,6 +1066,12 @@ mod win {
             }
             if let Some(n) = Nvml::get() {
                 native = native.or(&n.read());
+            }
+            // A Radeon's temperature from AMD's driver; not even loaded when NVIDIA's already gave one.
+            if native.gpu_temp.is_none() {
+                if let Some(a) = Adl::get() {
+                    native = native.or(&a.read());
+                }
             }
             if native.gpu_load.is_none() {
                 if !self.gpu_counter_tried {
@@ -1228,5 +1412,50 @@ mod tests {
             combine(&native, &[], None, false, &mut hist);
         }
         assert_eq!(hist.0.len(), HISTORY);
+    }
+
+    #[test]
+    fn adl_reads_the_dedicated_radeon() {
+        // As the driver of a Ryzen 9 7900X + RX 9070 XT PC lists them: the CPU's integrated GPU first, then the card,
+        // each GPU once per display output.
+        let igpu = |index| AdlAdapter {
+            index,
+            present: true,
+            discrete: false,
+        };
+        let card = |index| AdlAdapter {
+            index,
+            present: true,
+            discrete: true,
+        };
+        assert_eq!(adl_pick(&[igpu(0), igpu(1), card(5), card(6)]), Some(5));
+        assert_eq!(adl_pick(&[igpu(0), igpu(1)]), Some(0), "an APU without a graphics card");
+        let gone = AdlAdapter {
+            present: false,
+            ..card(2)
+        };
+        assert_eq!(adl_pick(&[gone]), None);
+        assert_eq!(adl_pick(&[]), None);
+    }
+
+    #[test]
+    fn adl_temperature_is_the_edge_sensor() {
+        let mut log = [[0i32; 2]; 256];
+        assert_eq!(adl_gpu_temp(&log), None, "no sensor supported");
+        // Values read on an RX 9070 XT: edge 48 °C, memory 52 °C, hotspot 49 °C.
+        log[8] = [1, 48];
+        log[9] = [1, 52];
+        log[27] = [1, 49];
+        assert_eq!(adl_gpu_temp(&log), Some(48.0), "the edge, as AMD's software shows it");
+        // The integrated GPU of a Ryzen 7900X has no edge sensor, only its graphics block's temperature.
+        let mut apu = [[0i32; 2]; 256];
+        apu[28] = [1, 44];
+        apu[29] = [1, 49];
+        assert_eq!(adl_gpu_temp(&apu), Some(44.0));
+        log[8] = [0, 48];
+        assert_eq!(adl_gpu_temp(&log), None, "an unsupported sensor is not read");
+        log[8] = [1, 0];
+        assert_eq!(adl_gpu_temp(&log), None, "0 °C is a missing reading");
+        assert_eq!(adl_gpu_temp(&log[..5]), None, "short");
     }
 }
