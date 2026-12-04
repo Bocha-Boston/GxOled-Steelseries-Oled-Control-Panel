@@ -29,6 +29,8 @@ mod native;
 mod calc_input;
 #[cfg(target_os = "windows")]
 mod audio;
+#[cfg(target_os = "windows")]
+mod session;
 
 use chrono::{DateTime, Local, TimeDelta, Timelike};
 use gxoled_draw::{ClockStyle as DrawClockStyle, DrawDevice, DrawEvent, DrawLayer, LayerId, ShiftMode, TextRenderer, bitmap_from_memory};
@@ -1701,6 +1703,8 @@ fn main() {
                 .show();
             return;
         }
+        // The end of the session (shut-down, restart, log-off) quits as the tray's Quit does.
+        session::watch();
     }
 
     // Initial loading
@@ -2266,6 +2270,13 @@ fn main() {
                 return;
             }
         }
+        // No base station yet, so nothing to leave on the display.
+        #[cfg(target_os = "windows")]
+        if session::SHUTDOWN.requested() {
+            unsafe { sdl::SDL_DestroyTray(tray) };
+            session::SHUTDOWN.finish();
+            return;
+        }
         while let Ok(event) = menu_rx.try_recv() {
             match event {
                 MenuEvent::Quit => {
@@ -2516,6 +2527,10 @@ fn main() {
             if event_type == sdl::SDL_EVENT_QUIT {
                 break 'main;
             }
+        }
+        #[cfg(target_os = "windows")]
+        if session::SHUTDOWN.requested() {
+            break 'main;
         }
 
         // Handle tray menu events
@@ -3686,6 +3701,9 @@ fn main() {
         // The base station was unplugged: there is nothing left to hand over, and quitting must not panic.
         eprintln!("Could not leave the display in its final state: {error:#}");
     }
+    // The end of the session may go on now (it waits for this, see `session`).
+    #[cfg(target_os = "windows")]
+    session::SHUTDOWN.finish();
 }
 
 #[cfg(test)]
