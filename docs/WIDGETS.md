@@ -40,8 +40,9 @@ Four screens, after OLED_Customizer's `widget_107`, `widget_152` and `widget_153
 
 GxOled measures itself, without special rights and without any other program: **CPU load** (`GetSystemTimes`),
 **memory** (`GlobalMemoryStatusEx`) and **GPU load** of any vendor (Windows' "GPU Engine" performance counters), plus
-**GPU temperature and load on NVIDIA** through the driver's own `nvml.dll` (loaded from System32 only). The OLED is
-updated once a second.
+**GPU temperature and load on NVIDIA** through the driver's own `nvml.dll`, and **GPU temperature on AMD** through the
+Radeon driver's `atiadlxx.dll` (the edge temperature of the first graphics card, else of the integrated GPU), both
+loaded from System32 only. The OLED is updated once a second.
 
 **CPU temperature** and the **frame rate** need a sensor app that already runs with the rights to read the hardware
 and publishes its readings for other programs: Windows gives an ordinary program no CPU temperature (reading it needs
@@ -216,7 +217,7 @@ profiles: convert one to a GIF (LottieFiles offers that) and play it from **GIF 
   *Hesap makinesi* (v0.8.0); *Ses seviyesi* (v0.9.0: Windows ana ses seviyesi + canlı sol / sağ seviye göstergesi);
   *Ekran yansıtma* ve *Webcam yansıtma* (v0.7.0). Biri çalışırken OLED onundur; pencere sürüklenirken de akmaya devam
   eder (v0.9.0).
-- Sistem izleyici CPU yükünü, belleği ve GPU yükünü kendisi ölçer (NVIDIA'da GPU sıcaklığı da). Windows işlemci
+- Sistem izleyici CPU yükünü, belleği ve GPU yükünü kendisi ölçer (NVIDIA ve AMD'de GPU sıcaklığı da). Windows işlemci
   sıcaklığını sıradan programlara vermez: **CPU sıcaklığı** ve **FPS** için çalışan bir sensör uygulaması gerekir:
   **MSI Afterburner** (İzleme'de *CPU temperature* işaretli; v0.9.0), **Core Temp** (v0.9.0), **RTSS** (FPS),
   **HWiNFO** (*Shared Memory Support* açık; ücretsiz sürüm 12 saat sonra kapatır), **AIDA64** (*External Applications
