@@ -504,10 +504,7 @@ mod tests {
     #[test]
     fn every_supported_base_station_has_its_own_name() {
         let mut names: Vec<_> = SUPPORTED_PRODUCT_IDS.iter().map(|&pid| product_name(pid)).collect();
-        assert!(
-            names.iter().all(|n| *n != product_name(0)),
-            "a supported ID falls back to the generic name"
-        );
+        assert!(names.iter().all(|n| *n != product_name(0)), "a supported ID falls back to the generic name");
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), SUPPORTED_PRODUCT_IDS.len(), "two IDs share a name");
@@ -520,20 +517,14 @@ mod tests {
         dial_report[1] = 0x25;
         dial_report[2] = 0x20;
         let dial_events = parse_event_report(&dial_report, 0x06);
-        assert!(matches!(
-            dial_events.as_slice(),
-            [DeviceEvent::VolumeDial { volume: 0x18 }]
-        ));
+        assert!(matches!(dial_events.as_slice(), [DeviceEvent::VolumeDial { volume: 0x18 }]));
 
         let mut query_report = [0u8; 64];
         query_report[0] = 0x06;
         query_report[1] = 0x20;
         query_report[3] = 0x20;
         let query_events = parse_event_report(&query_report, 0x06);
-        assert!(matches!(
-            query_events.as_slice(),
-            [DeviceEvent::Volume { volume: 0x18 }]
-        ));
+        assert!(matches!(query_events.as_slice(), [DeviceEvent::Volume { volume: 0x18 }]));
     }
 
     #[test]
