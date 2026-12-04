@@ -1,6 +1,7 @@
 // This is a wrapper around `gxoled_lib` that has high-level draw functions and additional events.
 // Heavily specialised for the GxOled CLI and desktop app, and is therefore not recommended for general use.
 
+pub mod battery;
 pub mod calc;
 mod casio;
 pub mod designs;
@@ -487,6 +488,7 @@ fn run_draw_device_thread(
     event_sender: Sender<DrawEvent>,
     texter: Arc<Mutex<TextRenderer>>,
     preview: PreviewTap,
+    overlay: Overlay,
     fps: usize,
 ) -> Device {
     let fps = fps.max(1);
@@ -692,6 +694,9 @@ fn run_draw_device_thread(
             }
 
             drop(layers);
+            for (bitmap, x, y) in overlay.lock().iter() {
+                screen.blit(bitmap, *x, *y, true);
+            }
 
             // Copy of exactly what is being shown, for the settings window's live OLED mirror.
             *preview.lock() = Some((screen.clone(), Instant::now()));
@@ -875,6 +880,9 @@ fn analog_clock_bitmap(style: ClockStyle, now: chrono::DateTime<Local>, size: us
 }
 
 type PreviewTap = Arc<Mutex<Option<(Bitmap, Instant)>>>;
+/// Pictures drawn over every layer, opaque, each at (x, y) (the battery indicator). The OLED shift does not move
+/// them: like the base station's own screen, they can sit against the screen's edges.
+type Overlay = Arc<Mutex<Vec<(Arc<Bitmap>, isize, isize)>>>;
 
 /// A handle to the frame the render thread composed most recently (see [`DrawDevice::latest_frame`]); it can be
 /// read where the `DrawDevice` cannot be reached, e.g. from a window procedure during a window loop.
@@ -1029,6 +1037,7 @@ pub struct DrawDevice {
     event_receiver: Receiver<DrawEvent>,
     pub texter: Arc<Mutex<TextRenderer>>,
     preview: PreviewTap,
+    overlay: Overlay,
 }
 impl DrawDevice {
     pub fn new(dev: Device, fps: usize) -> DrawDevice {
@@ -1040,9 +1049,20 @@ impl DrawDevice {
         let render_texter = texter.clone();
         let preview: PreviewTap = Default::default();
         let render_preview = preview.clone();
+        let overlay: Overlay = Default::default();
+        let render_overlay = overlay.clone();
         let (width, height) = (dev.width, dev.height);
         let thread = Some(std::thread::spawn(move || {
-            run_draw_device_thread(dev, c_layers, cmd_recver, event_sender, render_texter, render_preview, fps)
+            run_draw_device_thread(
+                dev,
+                c_layers,
+                cmd_recver,
+                event_sender,
+                render_texter,
+                render_preview,
+                render_overlay,
+                fps,
+            )
         }));
         DrawDevice {
             width,
@@ -1054,7 +1074,13 @@ impl DrawDevice {
             event_receiver,
             texter,
             preview,
+            overlay,
         }
+    }
+    /// Draw these pictures over every layer, each at (x, y), opaque (their black pixels hide what is under them) and
+    /// not moved by the OLED shift; an empty list draws nothing. Not removed by [`DrawDevice::clear_layers`].
+    pub fn set_overlay(&self, overlay: Vec<(Arc<Bitmap>, isize, isize)>) {
+        *self.overlay.lock() = overlay;
     }
     /// The frame the render thread composed most recently, if it is no older than `max_age`. `None` while the
     /// device is disconnected, while the base station shows its own volume screen, or before the first frame.

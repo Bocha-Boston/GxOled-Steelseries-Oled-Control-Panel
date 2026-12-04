@@ -22,6 +22,7 @@ use gxoled_ui::{
 use super::{
     ClockBurnInMode, Config, ConfigClockStyle, ConfigLanguage, ConfigMediaStyle, ConfigQuitMode, ConfigShiftMode, ConfigTheme,
     ConfigTimeMode, ConfigUiMode, ConfigUiStyle, GoAnimation, MenuEvent, StatusNotifyMode,
+    battery::BatteryOverlayMode,
     modern_window::{self, Kind},
     settings_window::{self as classic, ProfileEntry},
 };
@@ -126,6 +127,12 @@ fn snapshot(c: &Config) -> Snapshot {
             StatusNotifyMode::Always => ids::NOTIFY_ALWAYS,
             StatusNotifyMode::WhenConnected => ids::NOTIFY_CONNECTED,
             StatusNotifyMode::WhenDisconnected => ids::NOTIFY_DISCONNECTED,
+        },
+        match c.battery_overlay {
+            BatteryOverlayMode::Off => ids::BATTERY_OFF,
+            BatteryOverlayMode::OnChange => ids::BATTERY_CHANGE,
+            BatteryOverlayMode::WhenLow => ids::BATTERY_LOW,
+            BatteryOverlayMode::Always => ids::BATTERY_ALWAYS,
         },
         match c.quit_mode {
             ConfigQuitMode::Screensaver => ids::QUIT_SCREENSAVER,
@@ -640,6 +647,10 @@ fn menu_event_for(id: u32) -> Option<MenuEvent> {
         ids::NOTIFY_ALWAYS => MenuEvent::SetStatusNotifyMode(StatusNotifyMode::Always),
         ids::NOTIFY_CONNECTED => MenuEvent::SetStatusNotifyMode(StatusNotifyMode::WhenConnected),
         ids::NOTIFY_DISCONNECTED => MenuEvent::SetStatusNotifyMode(StatusNotifyMode::WhenDisconnected),
+        ids::BATTERY_OFF => MenuEvent::SetBatteryOverlay(BatteryOverlayMode::Off),
+        ids::BATTERY_CHANGE => MenuEvent::SetBatteryOverlay(BatteryOverlayMode::OnChange),
+        ids::BATTERY_LOW => MenuEvent::SetBatteryOverlay(BatteryOverlayMode::WhenLow),
+        ids::BATTERY_ALWAYS => MenuEvent::SetBatteryOverlay(BatteryOverlayMode::Always),
         ids::QUIT_SCREENSAVER => MenuEvent::SetQuitMode(ConfigQuitMode::Screensaver),
         ids::QUIT_STOCK_UI => MenuEvent::SetQuitMode(ConfigQuitMode::StockUi),
         ids::IDLE => MenuEvent::ToggleIdleFromWindow,

@@ -32,14 +32,19 @@ pub enum DeviceEvent {
     VolumeDial {
         volume: u8,
     },
+    /// Battery gauge steps, 0 to 8, of the headset and of the spare battery in the base station's charging slot
+    /// (0: the slot is empty).
     Battery {
         headset: u8,
-        charging: u8,
+        spare: u8,
     },
     HeadsetConnection {
+        /// The headset is on and runs on its battery.
         wireless: bool,
         bluetooth: bool,
         bluetooth_on: bool,
+        /// The headset charges over its USB cable (headset state 0x02; 0x01 is off, 0x08 on its battery).
+        cable_charging: bool,
     },
 }
 
@@ -59,12 +64,13 @@ fn parse_event_report(buf: &[u8; 64], info_report_id: u8) -> Vec<DeviceEvent> {
             wireless: buf[4] == 8,
             bluetooth: buf[3] == 1,
             bluetooth_on: buf[2] == 4,
+            cable_charging: buf[4] == 2,
         }],
 
         // Unsolicited battery state.
         (0x07, 0xb7) => vec![DeviceEvent::Battery {
             headset: buf[2],
-            charging: buf[3],
+            spare: buf[3],
         }],
 
         // Version info; not needed by the application.
@@ -85,17 +91,18 @@ fn parse_event_report(buf: &[u8; 64], info_report_id: u8) -> Vec<DeviceEvent> {
                 wireless: buf[15] == 8,
                 bluetooth: buf[5] == 1,
                 bluetooth_on: buf[4] == 4,
+                cable_charging: buf[15] == 2,
             },
             DeviceEvent::Battery {
                 headset: buf[6],
-                charging: buf[7],
+                spare: buf[7],
             },
         ],
 
         // Query variant of the unsolicited battery event.
         (id, 0xb7) if id == info_report_id => vec![DeviceEvent::Battery {
             headset: buf[2],
-            charging: buf[3],
+            spare: buf[3],
         }],
 
         _ => vec![],
@@ -552,12 +559,48 @@ mod tests {
         assert!(matches!(
             events.as_slice(),
             [
-                DeviceEvent::HeadsetConnection { wireless: true, .. },
-                DeviceEvent::Battery {
-                    headset: 7,
-                    charging: 8
-                }
+                DeviceEvent::HeadsetConnection {
+                    wireless: true,
+                    cable_charging: false,
+                    ..
+                },
+                DeviceEvent::Battery { headset: 7, spare: 8 }
             ]
+        ));
+    }
+
+    #[test]
+    fn the_headset_state_byte_tells_off_cable_charging_and_on() {
+        // Byte 15 of the state reply and byte 4 of the unsolicited 0xb5 event: 0x01 off, 0x02 charging over its
+        // cable, 0x08 on its battery (HeadsetControl, arctis-control).
+        for (byte, wireless, cable) in [(1u8, false, false), (2, false, true), (8, true, false)] {
+            let mut reply = [0u8; 64];
+            reply[0] = 6;
+            reply[1] = 0xb0;
+            reply[15] = byte;
+            let mut event = [0u8; 64];
+            event[0] = 7;
+            event[1] = 0xb5;
+            event[4] = byte;
+            for report in [reply, event] {
+                let events = parse_event_report(&report, 0x06);
+                assert!(
+                    matches!(
+                        events.first(),
+                        Some(DeviceEvent::HeadsetConnection { wireless: w, cable_charging: c, .. })
+                            if *w == wireless && *c == cable
+                    ),
+                    "state {byte:#04x} in {:#04x}: {events:?}",
+                    report[1]
+                );
+            }
+        }
+        // An empty charging slot in the base station reports 0.
+        let mut battery = [0u8; 64];
+        battery[..4].copy_from_slice(&[7, 0xb7, 5, 0]);
+        assert!(matches!(
+            parse_event_report(&battery, 0x06).as_slice(),
+            [DeviceEvent::Battery { headset: 5, spare: 0 }]
         ));
     }
 }
