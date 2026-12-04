@@ -131,6 +131,19 @@ pub struct Device {
     info_report_id: u8,
 }
 
+/// USB product ID of the Arctis Nova Elite base station, which uses other report IDs and interfaces.
+const NOVA_ELITE: u16 = 0x2244;
+
+/// Whether queries go to the OLED collection rather than the info collection. Linux can merge both collections on
+/// one hidraw node, which takes everything. Windows opens them separately: a Nova Pro's info collection declares only
+/// report ID 7 and refuses the report ID 6 queries are sent with ("Incorrect function"), and the Nova Pro answers
+/// every query on its OLED collection (report ID 6), whichever collection the query went to (seen on an Arctis Nova
+/// Pro Wireless, 0x12e0). Unsolicited events (report ID 7) still come on the info collection. The Nova Elite keeps
+/// its info collection: its report IDs differ and it was not tested.
+fn queries_on_oled_collection(separate: bool, product_id: u16) -> bool {
+    separate && product_id != NOVA_ELITE
+}
+
 /// USB product IDs (vendor 0x1038, SteelSeries) of the base stations `Device::connect` accepts.
 pub const SUPPORTED_PRODUCT_IDS: [u16; 6] = [
     0x12cb, // Arctis Nova Pro Wired
@@ -182,7 +195,7 @@ impl Device {
         // The HID report IDs differ by product; Nova Pro uses 6 for both the OLED and
         // info collections, but the Nova Elite base station declares report ID 1 for its
         // OLED collection (Col01) and report ID 7 for its info collection (Col02).
-        let is_nova_elite = device_infos[0].product_id() == 0x2244;
+        let is_nova_elite = device_infos[0].product_id() == NOVA_ELITE;
         let oled_report_id: u8 = if is_nova_elite { 0x01 } else { 0x06 };
         let info_report_id: u8 = if is_nova_elite { 0x07 } else { 0x06 };
 
@@ -402,15 +415,23 @@ impl Device {
         Ok(())
     }
 
+    /// The collection that takes queries and sends their replies (see [`queries_on_oled_collection`]).
+    fn query_device(&self) -> &HidDevice {
+        match &self.dev {
+            DeviceMerge::Separate { oled, .. } if queries_on_oled_collection(true, self.product_id) => oled,
+            _ => self.dev.info(),
+        }
+    }
+
     /// Probe device to fetch current state.
     /// Data is received via events.
     pub fn probe(&self) -> anyhow::Result<()> {
         let mut report = [0; 64];
         report[0] = self.info_report_id; // hid report id
         report[1] = 0xb0; // command id, get various data
-        self.dev.info().write(&report)?;
+        self.query_device().write(&report)?;
         report[1] = 0x20; // command id, get volume info
-        self.dev.info().write(&report)?;
+        self.query_device().write(&report)?;
         Ok(())
     }
 
@@ -433,6 +454,16 @@ impl Device {
 
     /// Poll events from the device. This blocks until an event is returned.
     pub fn poll_event(&self) -> anyhow::Result<Vec<DeviceEvent>> {
+        if !std::ptr::eq(self.query_device(), self.dev.info()) {
+            // Replies and unsolicited events come on two collections: wait on both.
+            loop {
+                let events = self.get_events()?;
+                if !events.is_empty() {
+                    return Ok(events);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         let mut buf = [0u8; 64];
         self.dev.info().set_blocking_mode(true)?;
         _ = self.dev.info().read(&mut buf)?;
@@ -441,29 +472,42 @@ impl Device {
 
     /// Return any pending events from the device. Non-blocking.
     pub fn get_events(&self) -> anyhow::Result<Vec<DeviceEvent>> {
-        self.dev.info().set_blocking_mode(false)?;
         let mut events = vec![];
-        loop {
-            let mut buf = [0u8; 64];
-            let len = self.dev.info().read(&mut buf)?;
-            if len == 0 {
-                break;
-            } else {
-                events.append(&mut self.parse_event(&buf));
-            }
+        self.read_pending(self.dev.info(), &mut events)?;
+        if !std::ptr::eq(self.query_device(), self.dev.info()) {
+            // The replies to `probe`.
+            self.read_pending(self.query_device(), &mut events)?;
         }
         Ok(events)
+    }
+
+    /// Append the events of every report `dev` has waiting.
+    fn read_pending(&self, dev: &HidDevice, events: &mut Vec<DeviceEvent>) -> anyhow::Result<()> {
+        dev.set_blocking_mode(false)?;
+        loop {
+            let mut buf = [0u8; 64];
+            let len = dev.read(&mut buf)?;
+            if len == 0 {
+                return Ok(());
+            }
+            events.append(&mut self.parse_event(&buf));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DeviceEvent, SUPPORTED_PRODUCT_IDS, parse_event_report, product_name};
+    use super::{
+        DeviceEvent, NOVA_ELITE, SUPPORTED_PRODUCT_IDS, parse_event_report, product_name, queries_on_oled_collection,
+    };
 
     #[test]
     fn every_supported_base_station_has_its_own_name() {
         let mut names: Vec<_> = SUPPORTED_PRODUCT_IDS.iter().map(|&pid| product_name(pid)).collect();
-        assert!(names.iter().all(|n| *n != product_name(0)), "a supported ID falls back to the generic name");
+        assert!(
+            names.iter().all(|n| *n != product_name(0)),
+            "a supported ID falls back to the generic name"
+        );
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), SUPPORTED_PRODUCT_IDS.len(), "two IDs share a name");
@@ -476,13 +520,53 @@ mod tests {
         dial_report[1] = 0x25;
         dial_report[2] = 0x20;
         let dial_events = parse_event_report(&dial_report, 0x06);
-        assert!(matches!(dial_events.as_slice(), [DeviceEvent::VolumeDial { volume: 0x18 }]));
+        assert!(matches!(
+            dial_events.as_slice(),
+            [DeviceEvent::VolumeDial { volume: 0x18 }]
+        ));
 
         let mut query_report = [0u8; 64];
         query_report[0] = 0x06;
         query_report[1] = 0x20;
         query_report[3] = 0x20;
         let query_events = parse_event_report(&query_report, 0x06);
-        assert!(matches!(query_events.as_slice(), [DeviceEvent::Volume { volume: 0x18 }]));
+        assert!(matches!(
+            query_events.as_slice(),
+            [DeviceEvent::Volume { volume: 0x18 }]
+        ));
+    }
+
+    #[test]
+    fn nova_pro_queries_go_to_the_collection_that_answers() {
+        // Windows opens the two collections separately; the Nova Pro answers on the OLED one.
+        for pid in [0x12cb, 0x12cd, 0x12e0, 0x12e5, 0x225d] {
+            assert!(queries_on_oled_collection(true, pid), "{pid:#06x}");
+        }
+        assert!(
+            !queries_on_oled_collection(true, NOVA_ELITE),
+            "the Nova Elite keeps its info collection"
+        );
+        assert!(
+            !queries_on_oled_collection(false, 0x12e0),
+            "one hidraw node (Linux) takes everything"
+        );
+    }
+
+    #[test]
+    fn a_state_reply_from_a_nova_pro_wireless_gives_connection_and_battery() {
+        // Bytes the base station of an Arctis Nova Pro Wireless sent on its OLED collection after [0x06, 0xb0].
+        let mut reply = [0u8; 64];
+        reply[..16].copy_from_slice(&[6, 0xb0, 1, 0, 4, 1, 7, 8, 8, 0, 0, 0x0a, 3, 0, 8, 8]);
+        let events = parse_event_report(&reply, 0x06);
+        assert!(matches!(
+            events.as_slice(),
+            [
+                DeviceEvent::HeadsetConnection { wireless: true, .. },
+                DeviceEvent::Battery {
+                    headset: 7,
+                    charging: 8
+                }
+            ]
+        ));
     }
 }
