@@ -204,7 +204,8 @@ mod tests {
         let mut c = Config::default();
         c.widget = Some(WidgetKind::ScreenMirror);
         let before = desired(&c, false);
-        c.screen_mirror.fps = 30;
+        // Any other frame rate than the default (30 fps since v1.0.0).
+        c.screen_mirror.fps = 15;
         assert_ne!(before, desired(&c, false), "the running mirror is replaced with the new settings");
     }
 }
