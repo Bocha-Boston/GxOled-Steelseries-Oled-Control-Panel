@@ -12,11 +12,11 @@ why the release workflow also refuses a tag that already exists.
 
 | Tag | Release | Notes |
 | --- | --- | --- |
-| `v0.7.0` | GxOled Advanced v0.7.0 | Current. Widgets page (Screen Mirror, Webcam Mirror), Audio Visualizer, Hacker Code, sample GIF, Start with Windows fix, reproducible Go helper. Assets: `GxOled.Advanced.v0.7.0.exe`, `SHA256SUMS.txt`, `THIRD_PARTY_NOTICES.md`. |
-| `v0.6.2` | GxOled Advanced v0.6.2 | Previous. New logo and icons, GIFs and animations at their real speed, burn-in mode fix, deep bug audit. |
+| `v1.0.0` | GxOled Advanced v1.0.0 | Current, stable. Clock gallery order and names, new defaults (Centered Studio, 30 fps), GIF Studio trash can next to Play / Pause, short credits, README gallery. Assets: `GxOled.Advanced.v1.0.0.exe`, `SHA256SUMS.txt`, `THIRD_PARTY_NOTICES.md`. |
+| `v0.9.0` | GxOled Advanced v0.9.0 | Previous. Fun animations, Volume widget, MSI Afterburner / Core Temp, v0.8.0 feedback fixed. |
 | `stable` | GxOled Light v0.4.0 | Older light build (`GxOled.Light.v0.4.0.exe`, `gxoled-cli.exe`). Fallback; do not touch. |
 
-Older releases (`v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.3` and the earlier ones) are superseded; their change notes stay in
+Older releases (`v0.8.0`, `v0.7.0`, `v0.6.2`, `v0.6.1`, `v0.6.0`, `v0.5.3` and the earlier ones) are superseded; their change notes stay in
 [`CHANGELOG.md`](../CHANGELOG.md) and in the README's *Changelogs* section. Short, heading-only replacements for the long bodies of
 the three that may still be listed are in [`release-notes/`](../release-notes/); the owner can apply them with
 `gh release edit v0.6.1 --notes-file release-notes/v0.6.1.md` (likewise `v0.6.0`, `v0.5.3`).
@@ -26,10 +26,10 @@ the three that may still be listed are in [`release-notes/`](../release-notes/);
 | Branch | Role |
 | --- | --- |
 | `main` | Source of the latest release. |
-| `release/v<version>-advanced` | One per release; pushing it builds the Windows EXE (MSVC, `--locked`), records its SHA-256 and publishes the GitHub release (`.github/workflows/release.yml`). The workflow refuses to run when the branch name does not match the version in `Cargo.toml`, and refuses an existing release **or tag**. |
-| `release/v0.5.0-advanced` … `release/v0.6.2-advanced` | Source lines of the earlier releases (references; their releases are removed or being removed). |
+| `release/v<version>-advanced` | One per release; pushing it builds the Windows EXE (MSVC, `--locked`), records its SHA-256 and publishes the GitHub release (`.github/workflows/release.yml`, the only workflow that publishes; v1.0.0 removed the *Build* workflow's old tag-triggered release job). The workflow refuses to run when the branch name does not match the version in `Cargo.toml`, and refuses an existing release **or tag**. |
+| `release/v0.5.0-advanced` … `release/v0.9.0-advanced` | Source lines of the earlier releases (references; their releases are removed or being removed). |
 | `release/v0.5.3-beta`, `release/v0.5.3-beta.2` | Source of the two trial pre-releases (the beta workflow was retired with v0.5.3). |
-| `development/modern-ui-beta` | Working branch of the modern interface and everything after it (v0.5.3 – v0.7.0). Kept. |
+| `development/modern-ui-beta` | Working branch of the modern interface and everything after it (v0.5.3 – v1.0.0). Kept. |
 | `diagnostics/osd-frame-stamp`, `diagnostics/volume-osd-timing` | The frame-stamp tooling that measured the volume-screen delay for v0.5.2 (see [`VOLUME_OSD_HANDOFF.md`](VOLUME_OSD_HANDOFF.md)); not part of the product. The tags `diag-osd-stamp-*` mark its builds. |
 | `fix/media-overlay-and-version-v050` | Older fix branch, already contained in `main`. |
 | `automation/republish-exact-v0.5.0` | CI that rebuilds and replaces v0.5.0 from user-provided source. Do not re-run casually. |

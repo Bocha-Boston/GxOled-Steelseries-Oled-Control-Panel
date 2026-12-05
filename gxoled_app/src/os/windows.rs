@@ -1,5 +1,6 @@
 use super::{IDLE_TIMEOUT_MS, Media, OSFeatures, Timeline, is_video_app};
 use std::mem::size_of;
+use std::time::{Duration, Instant};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager, GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
@@ -10,20 +11,33 @@ use windows_sys::Win32::{
 
 pub struct OSImpl {
     mgr: Option<GlobalSystemMediaTransportControlsSessionManager>,
+    /// When the media session manager could not be had (e.g. right after logon, when GxOled starts with Windows),
+    /// the next attempt.
+    retry_at: Instant,
 }
+
+/// How often a failed request for the media session manager is repeated.
+const MEDIA_RETRY: Duration = Duration::from_secs(30);
+
+fn media_manager() -> Option<GlobalSystemMediaTransportControlsSessionManager> {
+    GlobalSystemMediaTransportControlsSessionManager::RequestAsync().map(|req| req.join().ok()).ok().flatten()
+}
+
 impl OSFeatures for OSImpl {
     fn new() -> Self {
-        let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .map(|req| req.join().ok())
-            .ok()
-            .flatten();
-        Self { mgr }
+        Self { mgr: media_manager(), retry_at: Instant::now() + MEDIA_RETRY }
     }
 
+    /// Windows 10 and 11 have the media session API; a request that fails at start is repeated (`get_media`), so
+    /// the media settings are not switched off because of it.
     fn supports_media(&self) -> bool {
-        self.mgr.is_some()
+        true
     }
     fn get_media(&mut self) -> Option<Media> {
+        if self.mgr.is_none() && Instant::now() >= self.retry_at {
+            self.mgr = media_manager();
+            self.retry_at = Instant::now() + MEDIA_RETRY;
+        }
         if let Some(mgr) = &self.mgr {
             (|| {
                 let session = mgr.GetCurrentSession()?;

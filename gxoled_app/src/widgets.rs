@@ -126,7 +126,7 @@ pub struct ScreenMirrorSettings {
 
 impl Default for ScreenMirrorSettings {
     fn default() -> Self {
-        Self { scale: MirrorScale::Fit, dither: MirrorDither::FloydSteinberg, all_displays: false, fps: 15 }
+        Self { scale: MirrorScale::Fit, dither: MirrorDither::FloydSteinberg, all_displays: false, fps: 30 }
     }
 }
 
@@ -135,7 +135,7 @@ pub const SCREEN_FPS_CHOICES: [u8; 3] = [10, 15, 30];
 impl ScreenMirrorSettings {
     /// A hand-edited value is snapped to something the UI can show.
     pub fn clamped(mut self) -> Self {
-        self.fps = *SCREEN_FPS_CHOICES.iter().min_by_key(|c| c.abs_diff(self.fps)).unwrap_or(&15);
+        self.fps = *SCREEN_FPS_CHOICES.iter().min_by_key(|c| c.abs_diff(self.fps)).unwrap_or(&30);
         self
     }
 
@@ -244,9 +244,11 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&ScreenMirrorSettings::default().profile_json()).unwrap();
         assert_eq!(json["display"]["width"], 128);
         assert_eq!(json["display"]["height"], 64);
-        assert_eq!(json["refresh_rate_ms"], 66);
+        // 30 captures per second by default since v1.0.0 (15 before).
+        assert_eq!(json["refresh_rate_ms"], 33);
         let w = &json["widgets"][0];
         assert_eq!(w["type"], "screen_mirror");
+        assert_eq!(w["screen_mirror"]["fps"], 30);
         assert_eq!((w["position"]["w"].as_u64(), w["position"]["h"].as_u64()), (Some(128), Some(64)));
         assert_eq!(w["screen_mirror"]["scale_mode"], "fit");
         assert_eq!(w["screen_mirror"]["dither_mode"], "floyd_steinberg");
@@ -293,7 +295,7 @@ pub mod ui {
             ids::SCREEN_SCALE_BASE + MirrorScale::ALL.iter().position(|s| *s == screen.scale).unwrap_or(0) as u32,
             ids::SCREEN_DITHER_BASE + MirrorDither::ALL.iter().position(|d| *d == screen.dither).unwrap_or(0) as u32,
             if screen.all_displays { ids::SCREEN_DISPLAY_ALL } else { ids::SCREEN_DISPLAY_PRIMARY },
-            ids::SCREEN_FPS_BASE + SCREEN_FPS_CHOICES.iter().position(|f| *f == screen.fps).unwrap_or(1) as u32,
+            ids::SCREEN_FPS_BASE + SCREEN_FPS_CHOICES.iter().position(|f| *f == screen.fps).unwrap_or(2) as u32,
             ids::WEBCAM_SCALE_BASE + MirrorScale::ALL.iter().position(|s| *s == webcam.scale).unwrap_or(0) as u32,
             ids::WEBCAM_DITHER_BASE + WebcamDither::ALL.iter().position(|d| *d == webcam.dither).unwrap_or(0) as u32,
             ids::WEBCAM_CAMERA_BASE + webcam.camera as u32,
@@ -406,7 +408,8 @@ pub mod ui {
         #[test]
         fn the_defaults_select_one_chip_per_group() {
             let on = checked_ids(&ScreenMirrorSettings::default(), &WebcamSettings::default(), &MonitorSettings::default(), &CalculatorSettings::default());
-            assert!(on.contains(&ids::SCREEN_SCALE_BASE) && on.contains(&(ids::SCREEN_FPS_BASE + 1)));
+            // 30 fps (the third chip) is the default since v1.0.0.
+            assert!(on.contains(&ids::SCREEN_SCALE_BASE) && on.contains(&(ids::SCREEN_FPS_BASE + 2)));
             assert!(on.contains(&ids::SCREEN_DISPLAY_PRIMARY) && on.contains(&(ids::WEBCAM_SCALE_BASE + 1)));
             assert!(on.contains(&ids::WEBCAM_MIRROR) && on.contains(&ids::WEBCAM_AUTO_LEVELS) && on.contains(&ids::WEBCAM_CAMERA_BASE));
         }

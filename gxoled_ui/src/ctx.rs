@@ -286,11 +286,11 @@ impl<'a> Ctx<'a> {
         let p = self.p;
         let (fg, tile) = Tone::Red.colors(p.dark);
         let active = self.hovered(id) || self.pressed(id);
-        self.sc.rect_border(r, 8.0, tile, if active { fg } else { tile }, 1.0);
-        let size = (r.w.min(r.h) * 0.6).round();
+        self.sc.rect_border(r, 11.0, tile, if active { fg } else { tile }, 1.0);
+        let size = (r.w.min(r.h) * 0.5).round();
         self.sc.icon(icon, r.cx() - size / 2.0, r.cy() - size / 2.0, size, fg, 2.0);
         self.sc.hit(r, id, HitKind::Click, true);
-        self.focus_ring(id, r, 8.0);
+        self.focus_ring(id, r, 11.0);
     }
 
     // ───────────────────────── small pieces ─────────────────────────

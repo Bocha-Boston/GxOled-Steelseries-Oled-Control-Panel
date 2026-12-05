@@ -529,10 +529,9 @@ fn update_labels(buttons:&[(u32,usize)], language:ConfigLanguage) {
             300 => if tr {"Tepsi menüsü"}else{"Tray menu"},
             301 => if tr {"Pencere"}else{"Window"},
             302 => if tr {"Karma"}else{"Hybrid"},
-            310 => "Digital Standard",
-            311 => "Digital Big",
-            314 => "Casio Digital Dial",
-            340..=346 => { let n=ConfigClockStyle::ALL[5+(*id-340) as usize].names(); if tr {n.1}else{n.0} },
+            312 => if tr {"Analog Yuvarlak"}else{"Analog Round"},
+            313 => if tr {"Analog Kare"}else{"Analog Square"},
+            310..=314 | 340..=346 => match ConfigClockStyle::from_classic_id(*id) { Some(s) => { let n=s.names(); if tr {n.1}else{n.0} }, None => "" },
             500 => if tr {"Uygulama açılış biçimi"}else{"App opening mode"},
             501 => if tr {"Pencere: simge ayarları açar.\r\nKarma: sol = pencere, sağ = menü."}else{"Window: tray icon opens settings.\r\nHybrid: left = window, right = menu."},
             503 => if tr {"Görünüm"}else{"Appearance"},
@@ -546,9 +545,9 @@ fn update_labels(buttons:&[(u32,usize)], language:ConfigLanguage) {
             540 => if tr {"Medya kontrolleri"}else{"Media controls"},
             716 => if tr {"Müzik oynarken medya ekranı saatin yerine geçer. Oynatma bittiğinde saat geri döner. Animasyonlar ayrı çalışır."}else{"Media replaces the clock while music plays. The clock returns when playback stops. Animations remain exclusive."},
             ID_ABOUT_CREDITS => if tr {
-                "GxOled, JerwuQu/ggoled projesini temel alır; animasyonlar pozitronik/steelclock-go kaynaklarından gelir. En büyük teşekkür her iki projenin geliştiricilerine aittir."
+                "Esinlenilen projeler: JerwuQu/ggoled, pozitronik/steelclock-go, 0z-zy/OLED_Customizer, D4rkTT/GGIF-Studio.\r\n\r\nYazı tipleri ve simgeler: Inter, Pixel Operator, DejaVu Sans, Tiny5, DSEG14, Lucide."
             } else {
-                "GxOled builds on JerwuQu/ggoled; animations come from pozitronik/steelclock-go. Their original developers deserve the biggest thanks."
+                "Inspired by: JerwuQu/ggoled, pozitronik/steelclock-go, 0z-zy/OLED_Customizer, D4rkTT/GGIF-Studio.\r\n\r\nFonts and icons: Inter, Pixel Operator, DejaVu Sans, Tiny5, DSEG14, Lucide."
             },
             ID_ABOUT_COFFEE => if tr {
                 "Yine de bana bir kahve ısmarlamak isterseniz hayır demem!"
@@ -861,7 +860,7 @@ fn paint_panels(dc:Handle, s:&State,cw:i32,ch:i32){
         if s.page!=5 {
             draw_label(dc,"SteelSeries  •  128 x 64",
                 &Rect{left:p_x,top:346,right:cw-18,bottom:374},muted,false);
-            draw_label(dc,"GxOled Advanced v0.9.0",
+            draw_label(dc,"GxOled Advanced v1.0.0",
                 &Rect{left:p_x,top:395,right:cw-20,bottom:422},muted,false);
             rounded(dc,&Rect{left:p_x-4,top:458,right:cw-25,bottom:555},
                 if dark{color(30,35,43)}else{color(240,249,248)},border,16);
@@ -978,12 +977,7 @@ unsafe extern "system" fn wnd_proc(hwnd:Handle, message:u32, w:usize, l:isize)->
                     300 => Some(MenuEvent::SetUiMode(ConfigUiMode::Tray)),
                     301 => Some(MenuEvent::SetUiMode(ConfigUiMode::Window)),
                     302 => Some(MenuEvent::SetUiMode(ConfigUiMode::Hybrid)),
-                    310 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::DigitalOriginal)),
-                    311 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::DigitalBold)),
-                    312 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::AnalogRound)),
-                    313 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::AnalogSquare)),
-                    314 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::CasioF91W)),
-                    340..=346 => Some(MenuEvent::SetClockStyle(ConfigClockStyle::ALL[5+(id-340) as usize])),
+                    310..=314 | 340..=346 => ConfigClockStyle::from_classic_id(id).map(MenuEvent::SetClockStyle),
                     320 => Some(MenuEvent::SetTimeMode(ConfigTimeMode::Off)),
                     321 => Some(MenuEvent::SetTimeMode(ConfigTimeMode::H24)),
                     322 => Some(MenuEvent::SetTimeMode(ConfigTimeMode::H12)),
@@ -1172,12 +1166,10 @@ pub fn create(tx:Sender<MenuEvent>) -> Result<(),String> {
     make(0,"BUTTON","SteelSeries stock UI",ID_QUIT_BASE+1,244,590,235,29,4|WS_TABSTOP);
     // Clock
     make(1,"STATIC","CLOCK STYLE",510,244,75,290,26,0);
-    for (i,name) in ["Digital Standard","Digital Big","Analog Round","Analog Square","Casio Digital Dial"].iter().enumerate(){
-        make(1,"BUTTON",name,310+i as u32,244,114+i as i32*38,250,31,4|WS_TABSTOP);
-    }
-    // v0.8.0 designs (OLED_Customizer), second column.
-    for (i,style) in ConfigClockStyle::ALL[5..].iter().enumerate(){
-        make(1,"BUTTON",style.names().0,340+i as u32,510,114+i as i32*38,270,31,4|WS_TABSTOP);
+    // The gallery's order: five styles in the first column, seven in the second (update_labels() sets the names).
+    for (i,style) in ConfigClockStyle::ALL.iter().enumerate(){
+        let (x,w,row)=if i<5 {(244,250,i)} else {(510,270,i-5)};
+        make(1,"BUTTON",style.names().0,style.classic_id(),x,114+row as i32*38,w,31,4|WS_TABSTOP);
     }
     make(1,"STATIC","Time display",511,244,325,280,27,0);
     for (i,name) in ["Off","24-hour","12-hour"].iter().enumerate(){
@@ -1251,7 +1243,9 @@ pub fn create(tx:Sender<MenuEvent>) -> Result<(),String> {
     make(5,"STATIC","GxOled  /  Bocha-Boston",0,244,75,350,32,0);
     make(5,"BUTTON","GitHub · GxOled Advanced",369,244,119,355,37,0);
     make(5,"BUTTON","Ko-fi · Support GxOled",ID_KOFI,244,163,355,37,0);
-    make(5,"STATIC","GxOled builds on JerwuQu/ggoled; animations come from pozitronik/steelclock-go. Their original developers deserve the biggest thanks.",ID_ABOUT_CREDITS,244,220,385,155,0);
+    // Credits in small print (v1.0.0: a short list instead of a paragraph; update_labels() sets the language).
+    let credits=make(5,"STATIC","Inspired by: JerwuQu/ggoled, pozitronik/steelclock-go, 0z-zy/OLED_Customizer, D4rkTT/GGIF-Studio.\r\n\r\nFonts and icons: Inter, Pixel Operator, DejaVu Sans, Tiny5, DSEG14, Lucide.",ID_ABOUT_CREDITS,244,220,385,155,0);
+    if !note_font.is_null(){unsafe{SendMessageW(credits,WM_SETFONT,note_font as usize,1);}}
     make(5,"STATIC","Still want to buy me a coffee? I wouldn't say no!",ID_ABOUT_COFFEE,244,390,385,96,0);
     let qr_method=make(5,"STATIC","USDT · TRON (TRC20)",ID_QR_METHOD,244,480,325,24,0);
     let qr_hint=make(5,"STATIC","Scan the QR to buy me a coffee.",ID_QR_HINT,244,513,325,24,0);
@@ -1312,9 +1306,7 @@ pub fn invalidate_sync(){
 }
 pub fn sync(config:&Config){
     let mode_id=match config.ui_mode{ConfigUiMode::Tray=>300,ConfigUiMode::Window=>301,ConfigUiMode::Hybrid=>302};
-    let style_id=match config.clock_style{ConfigClockStyle::DigitalOriginal=>310,ConfigClockStyle::DigitalBold=>311,
-        ConfigClockStyle::AnalogRound=>312,ConfigClockStyle::AnalogSquare=>313,ConfigClockStyle::CasioF91W=>314,
-        other=>340+ConfigClockStyle::ALL[5..].iter().position(|s|*s==other).unwrap_or(0) as u32};
+    let style_id=config.clock_style.classic_id();
     let anim_id=match config.go_animation{None=>330,Some(GoAnimation::Matrix)=>331,
         Some(GoAnimation::Hyperspace)=>332,Some(GoAnimation::StarWars)=>333,
         Some(GoAnimation::GameOfLife)=>334,Some(GoAnimation::HackerCode)=>335,

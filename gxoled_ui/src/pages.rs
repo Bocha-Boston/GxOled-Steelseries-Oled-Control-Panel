@@ -149,26 +149,24 @@ fn setup_card(c: &mut Ctx, x: f32, y: f32, w: f32) -> Rect {
     let rows = 4.0;
     let r = Rect::new(x, y, w, 24.0 + 35.0 + 12.0 + rows * 31.0 + 18.0);
     let _ = c.card(r, "sliders-horizontal", Tone::Orange, c.t("Current setup", "Mevcut ayarlar"));
-    let style = label_of(
-        c,
-        &[
-            (ids::STYLE_DIGITAL, c.t("Digital Standard", "Dijital Standart")),
-            (ids::STYLE_DIGITAL_BOLD, c.t("Digital Big", "Dijital Büyük")),
-            (ids::STYLE_ANALOG_ROUND, c.t("Analog Round", "Analog Yuvarlak")),
-            (ids::STYLE_ANALOG_SQUARE, c.t("Analog Square", "Analog Kare")),
-            (ids::STYLE_CASIO, "Casio Digital Dial"),
-        ],
-    )
-    .unwrap_or("—");
+    // Every style of the gallery (v0.8.0's designs showed "—" here until v1.0.0).
+    let style = ids::CLOCK_STYLES.iter().find(|id| c.checked(**id)).map_or("—", |id| clock_style_name(c, *id));
     let time = label_of(
         c,
         &[(ids::TIME_OFF, c.t("Off", "Kapalı")), (ids::TIME_24, c.t("24-hour", "24 saat")), (ids::TIME_12, c.t("12-hour", "12 saat"))],
     )
     .unwrap_or("—");
-    let anim = if c.checked(ids::WIDGET_SCREEN_ON) {
-        c.t("Screen Mirror", "Ekran yansıtma").to_owned()
-    } else if c.checked(ids::WIDGET_WEBCAM_ON) {
-        c.t("Webcam Mirror", "Webcam yansıtma").to_owned()
+    let widget = [
+        (ids::WIDGET_SCREEN_ON, c.t("Screen Mirror", "Ekran yansıtma")),
+        (ids::WIDGET_WEBCAM_ON, c.t("Webcam Mirror", "Webcam yansıtma")),
+        (ids::WIDGET_MONITOR_ON, c.t("System Monitor", "Sistem izleyici")),
+        (ids::WIDGET_CALC_ON, c.t("Calculator", "Hesap makinesi")),
+        (ids::WIDGET_VOLUME_ON, c.t("Volume", "Ses seviyesi")),
+    ]
+    .into_iter()
+    .find(|(id, _)| c.checked(*id));
+    let anim = if let Some((_, name)) = widget {
+        name.to_owned()
     } else {
         c.m.profile_running
             .and_then(|i| c.m.profiles.get(i).cloned())
@@ -368,22 +366,28 @@ fn gallery(c: &mut Ctx, l: &Layout, y: f32, icon: &str, tone: Tone, title: &str,
     card
 }
 
+/// The gallery name of a clock style.
+fn clock_style_name(c: &Ctx, id: u32) -> &'static str {
+    let (en, tr) = match id {
+        ids::STYLE_DIGITAL => ("Digital Standard", "Dijital Standart"),
+        ids::STYLE_DIGITAL_BOLD => ("Digital Big", "Dijital Büyük"),
+        ids::STYLE_BIG_BOLD => ("Monochrome Bold", "Monokrom Kalın"),
+        ids::STYLE_SEGMENT => ("Segment", "Segment"),
+        ids::STYLE_CASIO => ("Casio Digital Dial", "Casio Digital Dial"),
+        ids::STYLE_ANALOG_ROUND => ("Analog Round", "Analog Yuvarlak"),
+        ids::STYLE_ANALOG_SQUARE => ("Analog Square", "Analog Kare"),
+        ids::STYLE_MODERN_ANALOG => ("Modern Round", "Modern Yuvarlak"),
+        ids::STYLE_MODERN_SQUARE => ("Modern Square", "Modern Kare"),
+        ids::STYLE_CLEAN => ("Clean Digital", "Sade Dijital"),
+        ids::STYLE_SPLIT => ("Left Calendar", "Takvimli Sol"),
+        ids::STYLE_RIGHT_CAL => ("Right Calendar", "Takvimli Sağ"),
+        _ => ("", ""),
+    };
+    c.lang().t(en, tr)
+}
+
 fn clock(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
-    let s = |c: &Ctx, en: &str, tr: &str| c.t(en, tr).to_owned();
-    let styles = [
-        (ids::STYLE_DIGITAL, s(c, "Digital Standard", "Dijital Standart")),
-        (ids::STYLE_DIGITAL_BOLD, s(c, "Digital Big", "Dijital Büyük")),
-        (ids::STYLE_ANALOG_ROUND, s(c, "Analog Round", "Analog Yuvarlak")),
-        (ids::STYLE_ANALOG_SQUARE, s(c, "Analog Square", "Analog Kare")),
-        (ids::STYLE_CASIO, "Casio Digital Dial".to_owned()),
-        (ids::STYLE_CLEAN, s(c, "Clean Digital", "Sade Dijital")),
-        (ids::STYLE_BIG_BOLD, s(c, "Big Bold", "Büyük Kalın")),
-        (ids::STYLE_SPLIT, s(c, "Split Tech", "Takvimli Sol")),
-        (ids::STYLE_RIGHT_CAL, s(c, "Right Calendar", "Takvimli Sağ")),
-        (ids::STYLE_MODERN_ANALOG, s(c, "Modern Analog", "Modern Analog")),
-        (ids::STYLE_MODERN_SQUARE, s(c, "Modern Square", "Modern Kare")),
-        (ids::STYLE_SEGMENT, s(c, "Segment", "Segment")),
-    ];
+    let styles: Vec<(u32, String)> = ids::CLOCK_STYLES.iter().map(|id| (*id, clock_style_name(c, *id).to_owned())).collect();
     let title = c.t("Clock style", "Saat tarzı");
     let card = gallery(c, l, y, "watch", Tone::Orange, title, &styles);
     let mut y = card.bottom() + GAP;
@@ -656,16 +660,17 @@ fn gif_studio(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let pane_h = (pane_w / 2.0).round();
     let card = Rect::new(l.lx, bottom, l.lw, 79.0 + 22.0 + pane_h + 24.0);
     let by = c.card(card, "monitor-play", Tone::Violet, c.t("Preview", "Önizleme"));
-    // Play / pause of both previews: a compact button in the header, on the right.
+    // Play / pause of both previews: a compact button in the header, on the right; beside it a small red trash
+    // can that removes this GIF and puts the sample back (paused, Cover).
     let (toggle_label, toggle_icon) = if c.m.studio.playing { (c.t("Pause", "Duraklat"), "pause") } else { (c.t("Play", "Oynat"), "play") };
     let toggle_w = (c.eng.text_width(toggle_label, 15.0, 600, 0.0) + 22.0 + 30.0).max(104.0);
-    c.button(Rect::new(card.right() - 24.0 - toggle_w, card.y + 24.0, toggle_w, 35.0), ids::STUDIO_PREVIEW_TOGGLE, toggle_label, ButtonKind::Secondary, Some(toggle_icon));
+    let toggle = Rect::new(card.right() - 24.0 - toggle_w, card.y + 24.0, toggle_w, 35.0);
+    c.button(toggle, ids::STUDIO_PREVIEW_TOGGLE, toggle_label, ButtonKind::Secondary, Some(toggle_icon));
+    c.danger_icon_button(Rect::new(toggle.x - 10.0 - 35.0, toggle.y, 35.0, 35.0), ids::STUDIO_EJECT, "trash-2");
     let up = |c: &Ctx, s: &str| c.lang().upper(s);
     let (src_cap, oled_cap) = (up(c, c.t("Source", "Kaynak")), up(c, c.t("OLED result", "OLED sonucu")));
     c.sc.text_mid(x, by - 4.0, &src_cap, &Text::new(12.0, 600, muted).spaced(1.5));
     c.sc.text_mid(x + pane_w + 16.0, by - 4.0, &oled_cap, &Text::new(12.0, 600, muted).spaced(1.5));
-    // A small red trash can above the source picture: removes this GIF and puts the sample back (paused, Cover).
-    c.danger_icon_button(Rect::new(x + pane_w - 28.0, by - 18.0, 28.0, 28.0), ids::STUDIO_EJECT, "trash-2");
     let (oled_bg, oled_border) = (c.p.oled_bg, c.p.oled_border);
     for (i, kind) in [OverlayKind::StudioSource, OverlayKind::StudioMono].into_iter().enumerate() {
         let r = Rect::new(x + i as f32 * (pane_w + 16.0), by + 18.0, pane_w, pane_h);
@@ -1245,19 +1250,66 @@ fn about_left(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     c.button(b1, ids::GITHUB, "GitHub · GxOled Advanced", ButtonKind::Secondary, Some("git-branch"));
     c.button(b2, ids::KOFI, "Ko-fi · Support GxOled", ButtonKind::Primary, Some("heart"));
 
-    let credits = c.t(
-        "GxOled builds on JerwuQu/ggoled; animations come from pozitronik/steelclock-go. Their original developers deserve the biggest thanks.",
-        "GxOled, JerwuQu/ggoled projesini temel alır; animasyonlar pozitronik/steelclock-go kaynaklarından gelir. En büyük teşekkür her iki projenin geliştiricilerine aittir.",
-    );
-    let h1 = c.paragraph_height(text_w, credits, 15.0);
+    // Credits: the projects GxOled was inspired by, the fonts / icons and the main libraries it uses, in small print.
+    let inspired: [(&str, &str, &str); 4] = [
+        ("JerwuQu/ggoled", "the base station's protocol", "baz istasyonu protokolü"),
+        ("pozitronik/steelclock-go", "animations and widgets", "animasyonlar ve eklentiler"),
+        ("0z-zy/OLED_Customizer", "clock, media and monitor designs", "saat, medya ve izleyici tasarımları"),
+        ("D4rkTT/GGIF-Studio", "GIF processing", "GIF işleme"),
+    ];
+    let fonts = "Inter · Pixel Operator · DejaVu Sans · Tiny5 · DSEG14 · Lucide";
+    let libs = "SDL3 · hidapi · resvg · windows-rs · image · gopsutil · go-wca · go-dsp";
+    let (size, line_h) = (13.5, 21.0);
+    let name_style = Text::new(size, 600, p.text_dim);
+    let desc_style = Text::new(size, 400, p.text_muted);
+    let caption = Text::new(12.0, 600, p.text_muted).spaced(1.5);
+    // A description that does not fit beside its name goes on its own line.
+    let gap = 6.0;
+    let rows: Vec<(&str, String, bool)> = inspired
+        .iter()
+        .map(|(name, en, tr)| {
+            let desc = format!("— {}", c.t(en, tr));
+            let wide = c.eng.text_width(name, size, 600, 0.0) + gap + c.eng.text_width(&desc, size, 400, 0.0) > text_w;
+            (*name, desc, wide)
+        })
+        .collect();
+    let lines = rows.iter().map(|r| if r.2 { 2.0 } else { 1.0 }).sum::<f32>();
+    let fonts_h = c.paragraph_height(text_w, fonts, size);
+    let libs_h = c.paragraph_height(text_w, libs, size);
     let y2 = card.bottom() + GAP;
-    let card2 = Rect::new(l.lx, y2, l.lw, 79.0 + h1 + 24.0);
+    // Caption, the lines, a gap, the second caption and the font list, the third caption and the libraries (see the
+    // drawing below).
+    let card2 = Rect::new(
+        l.lx,
+        y2,
+        l.lw,
+        79.0 + 2.0 + 22.0 + (lines - 1.0) * line_h + 24.5 + 10.0 + fonts_h + 14.0 + 10.0 + libs_h + 22.0,
+    );
     let by = c.card(card2, "heart-handshake", Tone::Red, c.t("Credits", "Teşekkürler"));
-    c.paragraph(l.lx + 24.0, by - 6.0, text_w, credits, 15.0, p.text_dim);
+    let x = l.lx + 24.0;
+    let mut cy = by + 2.0;
+    c.sc.text_mid(x, cy, &c.lang().upper(c.t("Inspired by", "Esinlenilen projeler")), &caption);
+    cy += 22.0;
+    for (name, desc, wide) in &rows {
+        c.sc.text_mid(x, cy, name, &name_style);
+        if *wide {
+            cy += line_h;
+            let shown = c.fit(desc.trim_start_matches("— "), size, 400, text_w - 12.0);
+            c.sc.text_mid(x + 12.0, cy, &shown, &desc_style);
+        } else {
+            c.sc.text_mid(x + c.eng.text_width(name, size, 600, 0.0) + gap, cy, desc, &desc_style);
+        }
+        cy += line_h;
+    }
+    cy += 14.0 - line_h / 2.0;
+    c.sc.text_mid(x, cy, &c.lang().upper(c.t("Fonts and icons", "Yazı tipleri ve simgeler")), &caption);
+    let cy = c.paragraph(x, cy + 10.0, text_w, fonts, size, p.text_muted) + 14.0;
+    c.sc.text_mid(x, cy, &c.lang().upper(c.t("Libraries", "Kütüphaneler")), &caption);
+    c.paragraph(x, cy + 10.0, text_w, libs, size, p.text_muted);
 
     let lic = c.t(
-        "GxOled is free software under the GNU GPL v3.\nInterface font: Inter (SIL OFL 1.1). Icons: Lucide (ISC). Rendering: resvg (Apache-2.0 / MIT).",
-        "GxOled, GNU GPL v3 altında özgür yazılımdır.\nArayüz yazı tipi: Inter (SIL OFL 1.1). Simgeler: Lucide (ISC). Çizim: resvg (Apache-2.0 / MIT).",
+        "GxOled is free software under the GNU GPL v3. Every component and its licence: THIRD_PARTY_NOTICES.md, next to each download.",
+        "GxOled, GNU GPL v3 altında özgür yazılımdır. Tüm bileşenler ve lisansları: THIRD_PARTY_NOTICES.md, her indirmenin yanında.",
     );
     let h2 = c.paragraph_height(text_w, lic, 13.5);
     let y3 = card2.bottom() + GAP;

@@ -1,7 +1,8 @@
 //! Clock styles recreated from the clock views of OLED_Customizer by 0z-zy
 //! (<https://github.com/0z-zy/OLED_Customizer>, MIT licence, `src/oled/views/clock.rs`): Clean Digital, Big Bold,
 //! Split Tech, Right Calendar and Modern Analog (plus a square variant of it); and Segment, after SteelClock's
-//! segment clock.
+//! segment clock. Since v1.0.0 the app shows Big Bold, Split Tech and Modern Analog as *Monochrome Bold*, *Left
+//! Calendar* and *Modern Round*; the code keeps the original names (and the settings file the variant names).
 //!
 //! The OLED_Customizer designs are made for 128 × 40 keyboard screens. Every element keeps its size, font and
 //! distance to its neighbours; the battery of the original is left out. Each style is rendered as one block, full

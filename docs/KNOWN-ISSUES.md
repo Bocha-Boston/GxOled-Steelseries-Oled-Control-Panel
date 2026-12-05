@@ -1,7 +1,7 @@
 # Known issues and limits
 
-*State of v0.9.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0, v0.8.0 and v0.9.0
-added to the list, and limits a user can run into.
+*State of v1.0.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0, v0.8.0, v0.9.0 and
+v1.0.0 added to the list, and limits a user can run into.
 What *was* fixed is in [`../CHANGELOG.md`](../CHANGELOG.md). Nothing here was tested on a real PC with a base station:
 see [Not verified](#not-verified-on-real-hardware) at the end.
 
@@ -54,9 +54,10 @@ quality only.
 - **Command-line and config switches.** `--classic-ui` / `--modern-ui` are read after the single-instance check, so on an
   already running GxOled they are ignored (use the tray menu). A hand-written `[font]` table in `config.toml` needs both
   `path` and `size`; otherwise the file cannot be read and is copied to `config.toml.bad` (v0.6.2) before defaults are used.
-- **Environment checks overwrite saved settings.** When the OS reports that it cannot supply media information or idle
-  time (GNOME/X11 without D-Bus, a failed WinRT request), *Show media* / *Screensaver when idle* are set to off and the next
-  save keeps them off (`main.rs`, tray set-up).
+- **Environment checks overwrite a saved setting.** When the OS reports that it cannot supply idle time (GNOME/X11
+  without D-Bus), *Screensaver when idle* is set to off and the next save keeps it off (`main.rs`, tray set-up). *Show
+  media* is no longer touched (v1.0.0): without media information its tray entry is only greyed out, and on Windows a
+  failed request for the media session (e.g. at sign-in, with *Start with Windows*) is repeated every 30 s.
 - **Start with Windows.** Fixed in v0.7.0 (it could not be switched off; Task Manager's mark was ignored; errors were
   swallowed). Left: only the current user's `Run` key is handled — an entry another tool put in the Startup folder, in
   `HKEY_LOCAL_MACHINE` or in the Task Scheduler is neither shown nor removed.
@@ -155,13 +156,20 @@ quality only.
 
 ## Build, CI and packaging
 
-- **Actions are pinned by tag** (`@v7` …), not by commit SHA. `build.yml` is read-only except in its dormant tag job; `release.yml` needs
+- **Actions are pinned by tag** (`@v7` …), not by commit SHA. `build.yml` is read-only; `release.yml` needs
   `contents: write` for the whole run (since v0.6.2 the checkout no longer leaves the token in `.git/config` while dependency build
   scripts run).
-- **The legacy `v*` tag job in `build.yml` is dormant, not removed.** A tag pushed by hand would upload the MinGW-built `gxoled.exe`,
-  `gxoled-cli.exe` and the Flatpak with no checksums or notes. Tags created by `release.yml` (with `GITHUB_TOKEN`) do not trigger it.
-  The official Windows EXE is the MSVC build of `release.yml`.
-- **MinGW cross-build has no icon or version resource** (`build.rs` decides by the *host* OS). Only the legacy job publishes it.
+- **Only `release.yml` publishes** (v1.0.0 removed `build.yml`'s legacy `v*` tag job, which would have uploaded the MinGW-built
+  `gxoled.exe`, `gxoled-cli.exe` and the Flatpak with no checksums or notes if a tag had been pushed by hand). The official
+  Windows EXE is the MSVC build of `release.yml`.
+- **MinGW cross-build has no icon or version resource** (`build.rs` decides by the *host* OS). It is a CI build artifact only.
+- **The Flatpak build fails** (the *Flatpak build* job of `build.yml`, Linux; inherited from ggoled). Every *Build* run
+  since v0.7.0 (runs #73 – #91) failed; in the run whose jobs could be read (#90, `main` of v0.9.0) the Flatpak job was
+  the only one that failed — "Process completed with exit code 1" after about 2½ minutes, most likely before the
+  application is compiled. Its log could not be read from here (GitHub's pages were rate-limited and its API is closed
+  to this session). GxOled Advanced is released for Windows only, so since v1.0.0 the job is marked `continue-on-error`:
+  it still runs and shows its result, but no longer turns the whole run red. The Linux code itself compiles and its
+  tests pass (`cargo test --workspace` on Linux).
 - **No `cargo fmt --check`, no `clippy`, no `rust-version`.** `cargo fmt --check` differs in 491 places today; the code needs Rust 1.88 or
   newer (edition 2024, let-chains). CI applies `-D warnings` (through `setup-rust-toolchain`); `Validate-Windows.ps1` does not.
 - **CI duplication:** `actions/cache` on `~/.cargo` and `target` overlaps the cache of `setup-rust-toolchain`, and push + pull-request
@@ -231,7 +239,7 @@ quality only.
 - **Not recreated from OLED_Customizer:** `widget_89` (Spectrum Ticker). Its fonts (DS-Digital, Verdana Bold, Munro
   Small) are not used — the designs are drawn with open fonts at the same pixel sizes, placed so that the text lands
   on the same rows as in the original's preview; letters can be a pixel or two narrower or wider than Verdana's, and
-  the seven-segment digits are GxOled's own drawing — and the battery icon was left out on request. Big Bold puts
+  the seven-segment digits are GxOled's own drawing — and the battery icon was left out on request. Monochrome Bold (*Big Bold* before v1.0.0) puts
   AM / PM 4 rows higher than the original (inside the block that is placed on the screen); Clean Digital shows AM / PM
   although the original does so only without seconds (GxOled always shows them).
 - **NVML on laptops with switchable graphics** (an assumption, not measured): asking the NVIDIA driver for the GPU
@@ -277,7 +285,10 @@ Netflix, Spotify, VLC), the system monitor with each sensor app (HWiNFO, AIDA64,
 the GPU counters on AMD / Intel, the calculator's keypad hook and Ctrl+Insert, the new animations and presets on the panel, and the
 renamed profiles and GIF Studio's *Remove* button on a real desktop; everything new in v0.9.0 on the real OLED and with real software:
 the ten new animations, the Segment clock style, the Volume widget with real audio devices, MSI Afterburner and Core Temp as CPU
-temperature sources, the OLED and mirror during a window drag, the red trash button in GIF Studio; file dialogs, DPI changes between monitors, DWM caption colours and the
+temperature sources, the OLED and mirror during a window drag, the red trash button in GIF Studio; everything changed in v1.0.0
+on a real desktop: the new clock order in the gallery, tray and classic window, the trash can next to Play / Pause, the
+new defaults (Centered Studio, 30 fps), the media setting surviving a sign-in, and the main loop's slower idle pace while
+an animation or widget runs; file dialogs, DPI changes between monitors, DWM caption colours and the
 native text control on a real desktop; the Nova Elite (`2244`, unofficial) and the Windows information-collection writes; the OSD hand-off
 timing. GGIF-Studio's own repository could not be fetched during the audit, so "faithful to GGIF-Studio" rests on the documented option set
 and algorithm, not on a line-by-line comparison.

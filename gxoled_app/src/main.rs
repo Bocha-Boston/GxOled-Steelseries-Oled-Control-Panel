@@ -104,21 +104,44 @@ enum ConfigClockStyle {
     Segment,
 }
 impl ConfigClockStyle {
-    /// Every style, in the order of the clock gallery and the tray menu.
+    /// Every style, in the order of the clock gallery (left to right), the tray menu and the classic window
+    /// (`ids::CLOCK_STYLES` has the same order).
     const ALL: [ConfigClockStyle; 12] = [
         Self::DigitalOriginal,
         Self::DigitalBold,
+        Self::BigBold,
+        Self::Segment,
+        Self::CasioF91W,
         Self::AnalogRound,
         Self::AnalogSquare,
-        Self::CasioF91W,
-        Self::CleanDigital,
-        Self::BigBold,
-        Self::SplitTech,
-        Self::RightCalendar,
         Self::ModernAnalog,
         Self::ModernSquare,
-        Self::Segment,
+        Self::CleanDigital,
+        Self::SplitTech,
+        Self::RightCalendar,
     ];
+    /// The control id of the style's radio button in the classic window (fixed, whatever the order).
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    fn classic_id(self) -> u32 {
+        match self {
+            Self::DigitalOriginal => 310,
+            Self::DigitalBold => 311,
+            Self::AnalogRound => 312,
+            Self::AnalogSquare => 313,
+            Self::CasioF91W => 314,
+            Self::CleanDigital => 340,
+            Self::BigBold => 341,
+            Self::SplitTech => 342,
+            Self::RightCalendar => 343,
+            Self::ModernAnalog => 344,
+            Self::ModernSquare => 345,
+            Self::Segment => 346,
+        }
+    }
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    fn from_classic_id(id: u32) -> Option<ConfigClockStyle> {
+        Self::ALL.into_iter().find(|s| s.classic_id() == id)
+    }
     fn design(self) -> Option<gxoled_draw::designs::Design> {
         use gxoled_draw::designs::Design;
         Some(match self {
@@ -160,10 +183,10 @@ impl ConfigClockStyle {
             Self::AnalogSquare => ("Square", "Kare"),
             Self::CasioF91W => ("Casio Digital Dial", "Casio Dijital Kadran"),
             Self::CleanDigital => ("Clean Digital", "Sade Dijital"),
-            Self::BigBold => ("Big Bold", "Büyük Kalın"),
-            Self::SplitTech => ("Split Tech", "Takvimli Sol"),
+            Self::BigBold => ("Monochrome Bold", "Monokrom Kalın"),
+            Self::SplitTech => ("Left Calendar", "Takvimli Sol"),
             Self::RightCalendar => ("Right Calendar", "Takvimli Sağ"),
-            Self::ModernAnalog => ("Modern Analog", "Modern Analog"),
+            Self::ModernAnalog => ("Modern Round", "Modern Yuvarlak"),
             Self::ModernSquare => ("Modern Square", "Modern Kare"),
             Self::Segment => ("Segment", "Segment"),
         }
@@ -177,10 +200,10 @@ impl ConfigClockStyle {
             Self::AnalogSquare => c"Square",
             Self::CasioF91W => c"Casio Digital Dial",
             Self::CleanDigital => c"Clean Digital",
-            Self::BigBold => c"Big Bold",
-            Self::SplitTech => c"Split Tech",
+            Self::BigBold => c"Monochrome Bold",
+            Self::SplitTech => c"Left Calendar",
             Self::RightCalendar => c"Right Calendar",
-            Self::ModernAnalog => c"Modern Analog",
+            Self::ModernAnalog => c"Modern Round",
             Self::ModernSquare => c"Modern Square",
             Self::Segment => c"Segment",
         }
@@ -188,13 +211,13 @@ impl ConfigClockStyle {
 }
 
 /// How the playing media looks (Media page). `Classic` is the title / artist text of earlier versions; Compact Bar
-/// and Ultra Minimal (v0.8.0) were removed in v0.9.0.
+/// and Ultra Minimal (v0.8.0) were removed in v0.9.0. Centered Studio is the default since v1.0.0.
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
 enum ConfigMediaStyle {
-    #[default]
     Classic,
     #[serde(alias = "CompactBar", alias = "UltraMinimal")]
     ModernCard,
+    #[default]
     CenteredStudio,
 }
 impl ConfigMediaStyle {
@@ -854,9 +877,10 @@ fn ago(back: Duration) -> Instant {
 }
 
 /// How long the main loop rests between two passes. It runs fast (10 ms) while something needs it: a settings
-/// window that has to answer the mouse, a Go animation whose frames it forwards, a GIF re-render that is due.
-/// Otherwise it wakes every 50 ms, or at the next full second at the latest (the OLED clock changes then), so a
-/// tray application that nobody looks at does not wake 100 times a second.
+/// window that has to answer the mouse, a GIF re-render that is due. Otherwise it wakes every 50 ms, or at the next
+/// full second at the latest (the OLED clock changes then), so a tray application that nobody looks at does not
+/// wake 100 times a second. Animations and widgets do not need it since v1.0.0: the render thread takes their
+/// frames itself (`DrawLayer::Live`), the loop only watches that they keep coming.
 fn loop_pause(busy: bool, subsec_millis: u32) -> Duration {
     const BUSY_MS: u64 = 10;
     const IDLE_MS: u64 = 50;
@@ -1786,8 +1810,8 @@ fn main() {
         sdl::SDL_InsertTrayEntryAt(menu, -1, std::ptr::null(), sdl::SDL_TRAYENTRY_BUTTON); // separator
     }
 
-    // Clock style is separated into Digital and Analog groups. The four leaves act as
-    // one radio group, so there is always exactly one selected presentation.
+    // Clock style is separated into Digital and Analog groups (each in the gallery's order). All twelve leaves act
+    // as one radio group, so there is always exactly one selected presentation.
     let tm_clock_style_root = unsafe { sdl::SDL_InsertTrayEntryAt(menu, -1, c"Clock style".as_ptr(), sdl::SDL_TRAYENTRY_SUBMENU) };
     let tm_clock_style_menu = unsafe { sdl::SDL_CreateTraySubmenu(tm_clock_style_root) };
     let tm_digital_root = unsafe { sdl::SDL_InsertTrayEntryAt(tm_clock_style_menu, -1, c"Digital".as_ptr(), sdl::SDL_TRAYENTRY_SUBMENU) };
@@ -1823,8 +1847,9 @@ fn main() {
     if os.supports_media() {
         bind_menu_event(tm_media_check, &menu_tx, MenuEvent::ToggleCheck);
     } else {
+        // No media information on this system: the entry is greyed out, but the setting itself is kept (it used to
+        // be switched off and saved).
         unsafe {
-            config.show_media = false;
             sdl::SDL_SetTrayEntryChecked(tm_media_check, false);
             sdl::SDL_SetTrayEntryEnabled(tm_media_check, false);
         }
@@ -3664,7 +3689,7 @@ fn main() {
             }
         }
         #[cfg(target_os = "windows")]
-        let busy = ui_was_active || go_runner.is_some() || studio_apply_due.is_some();
+        let busy = ui_was_active || studio_apply_due.is_some();
         #[cfg(not(target_os = "windows"))]
         let busy = false;
         sleep(loop_pause(busy, Local::now().timestamp_subsec_millis()));
@@ -3709,6 +3734,41 @@ mod media_layer_state_tests {
         let media = Some(Media::new("Playing".into(), "Artist".into()));
         assert!(media_layers_need_refresh(&media, &media, false, true));
         assert!(!media_layers_need_refresh(&media, &media, true, true));
+    }
+}
+
+#[cfg(test)]
+mod clock_style_order_tests {
+    use super::ConfigClockStyle;
+
+    #[test]
+    fn the_gallery_order_and_names_are_the_requested_ones() {
+        let names: Vec<&str> = ConfigClockStyle::ALL.iter().map(|s| s.names().0).collect();
+        assert_eq!(
+            names,
+            [
+                "Digital Standard",
+                "Digital Big",
+                "Monochrome Bold",
+                "Segment",
+                "Casio Digital Dial",
+                "Round",
+                "Square",
+                "Modern Round",
+                "Modern Square",
+                "Clean Digital",
+                "Left Calendar",
+                "Right Calendar",
+            ]
+        );
+        // Every style once; the classic window's control ids are fixed and map back.
+        for (i, style) in ConfigClockStyle::ALL.iter().enumerate() {
+            let name = style.names().0;
+            assert!(!ConfigClockStyle::ALL[..i].contains(style), "{name} twice");
+            assert!(ConfigClockStyle::from_classic_id(style.classic_id()) == Some(*style), "{name}");
+            assert_eq!(style.tray_title().to_str().unwrap(), name);
+        }
+        assert!(ConfigClockStyle::from_classic_id(315).is_none());
     }
 }
 
@@ -3965,6 +4025,15 @@ mod config_file_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn new_settings_show_the_media_centered_and_mirror_at_30_fps() {
+        let c = Config::parse_config("").unwrap();
+        assert!(c.show_media && c.media_style == ConfigMediaStyle::CenteredStudio && c.screen_mirror.fps == 30);
+        // A saved choice stays.
+        let c = Config::parse_config("show_media = false\nmedia_style = \"Classic\"\n[screen_mirror]\nfps = 15\n").unwrap();
+        assert!(!c.show_media && c.media_style == ConfigMediaStyle::Classic && c.screen_mirror.fps == 15);
     }
 
     #[test]

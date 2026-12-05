@@ -1026,6 +1026,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_clock_gallery_tile_selects_its_own_style() {
+        assert_eq!(ConfigClockStyle::ALL.len(), ids::CLOCK_STYLES.len());
+        for (style, id) in ConfigClockStyle::ALL.iter().zip(ids::CLOCK_STYLES) {
+            assert_eq!(clock_style_id(*style), id);
+            assert!(matches!(menu_event_for(id), Some(MenuEvent::SetClockStyle(s)) if s == *style), "{}", style.names().0);
+        }
+    }
+
+    #[test]
     fn studio_ids_are_routed_to_the_studio_events_and_not_to_menu_events() {
         // Every chip / toggle / button of the GIF Studio page is a studio action, none is a classic MenuEvent id.
         for id in [

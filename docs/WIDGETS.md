@@ -97,7 +97,8 @@ level Windows reports for the device, not the sound itself. Without an output de
 ## Media styles (v0.8.0)
 
 What the OLED shows while media plays (Media page): **Classic** (title and artist as before), **Modern Card** and
-**Centered Studio** — after OLED_Customizer's `widget_52` and `widget_53`. Both show the title (scrolling when it is
+**Centered Studio** — after OLED_Customizer's `widget_52` and `widget_53`. Since v1.0.0 a new settings file starts with
+*Show media metadata* on and **Centered Studio** chosen; a saved choice is kept. Both show the title (scrolling when it is
 long), the artist, the time played / length and a progress bar that moves while the media plays. (*Compact Bar*,
 *Ultra Minimal* and the *Minimal Pill* clock were removed in v0.9.0; a settings file that names them gets Modern Card /
 Clean Digital.)
@@ -112,7 +113,7 @@ logos.
 
 SteelClock's widget, unchanged. Settings: scale (*Fit* = whole screen with black bands, *Fill* = cropped, *Stretch*),
 dither (*Floyd–Steinberg*, *Ordered*, *None*), display (*Primary* or *All displays* side by side) and 10 / 15 / 30
-captures per second. GxOled turns these into a SteelClock profile (`ScreenMirrorSettings::profile_json`) and passes it
+captures per second (30 by default since v1.0.0; a saved choice is kept). GxOled turns these into a SteelClock profile (`ScreenMirrorSettings::profile_json`) and passes it
 on the helper's standard input (`--animation screenmirror --profile-stdin`). The capture uses GDI, so protected video
 (DRM) shows black, as in any screenshot.
 

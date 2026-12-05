@@ -585,7 +585,7 @@ func main() {
 	log.SetOutput(os.Stderr)
 	log.SetFlags(0)
 	log.SetPrefix("log: ")
-	animation := flag.String("animation", "", "a built-in name (matrix, fire, clock, ...; see builtins), custom, visualizer or screenmirror")
+	animation := flag.String("animation", "", "a built-in name (matrix, fire, snake, ...; see builtins), custom, visualizer or screenmirror")
 	frames := flag.Int("frames", 0, "number of frames (0 = run until stopped)")
 	custom := flag.String("profile-file", "", "user-customized profile JSON")
 	fromStdin := flag.Bool("profile-stdin", false, "read the profile JSON from standard input")

@@ -8,14 +8,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.9.0"><img alt="Release v0.9.0" src="https://img.shields.io/badge/release-v0.9.0-ff6b00?style=for-the-badge"></a>
+  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.0.0"><img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-ff6b00?style=for-the-badge"></a>
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows-1f2937?style=for-the-badge">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-1f2937?style=for-the-badge"></a>
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-1f2937?style=for-the-badge">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.9.0"><b>Download v0.9.0</b></a>
+  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.0.0"><b>Download v1.0.0</b></a>
   &nbsp;·&nbsp; <a href="#new-in-this-release">New</a>
   &nbsp;·&nbsp; <a href="#features">Features</a>
   &nbsp;·&nbsp; <a href="#gallery">Gallery</a>
@@ -25,27 +25,26 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/gxoled-advanced-main.gif" alt="A tour of the GxOled Advanced settings window: the pages, the clock styles and GIF Studio, with the Live OLED panel following every change" width="900"><br>
-  <sub>The modern settings window (recorded with v0.6.2): the Live OLED panel on the right shows what the base station displays.</sub>
+  <img src="docs/images/gxoled-advanced-main.gif" alt="A tour of the GxOled Advanced settings window: the clock gallery, an animation, GIF Studio, the media screen, the widgets, the Display and About pages and the light theme in Turkish, with the Live OLED panel following every change" width="900"><br>
+  <sub>The settings window of v1.0.0: the Live OLED panel on the right shows what the base station displays. Drawn by the window's own interface code (<a href="tools/make_readme_images.py"><code>tools/make_readme_images.py</code></a>); the frame of Windows is left out.</sub>
 </p>
 
 ## New in this release
 
-**v0.9.0** — ten new animations that are just fun to watch, a Volume widget, CPU temperature from MSI Afterburner and Core Temp, and the fixes asked for after v0.8.0.
+**v1.0.0** — the first stable release of GxOled Advanced: the clock gallery in a new order, friendlier defaults, a gallery of everything the OLED can show, and a round of fixes and optimisation.
 
-- **Animations** — new **Fireworks**, **Rain**, **Aquarium**, **Lava Lamp**, **Plasma**, **3D Wireframe** and four games that play themselves: **Snake**, **Breakout**, **Falling Blocks**, **Maze**. The clocks and system screens of v0.8.0 left the list (the clock is on the Clock page, the volume is a widget).
-- **Clock** — **Big Bold** no longer shifts when a digit changes and is as big as Digital Big; **Right Calendar** shows only the year above its line, on the right; the "1" of every segment clock is upright and full height; the segment clock is a clock style now (**Segment**, steady colon); Minimal Pill was removed.
-- **Volume** (Widgets) — the Windows volume and a live left / right level meter on one screen.
-- **System Monitor** — CPU temperature also from **MSI Afterburner** and **Core Temp**; the History graphs no longer lose their top to the pixel shift.
-- **Calculator** — long results keep their first digits (`9.9999998E15`), going on from a result is exact (`1÷3=×3=` → `1`).
-- **Dragging the window** no longer freezes the OLED or the window's OLED mirror.
-- **GIF Studio** — a small red trash can on the preview removes the GIF. **Media** — Classic, Modern Card and Centered Studio, with a shorter "How it works".
+- **Clock gallery** — a new order (Digital Standard, Digital Big, Monochrome Bold, Segment, Casio Digital Dial, Analog Round, Analog Square, Modern Round, Modern Square, Clean Digital, Left Calendar, Right Calendar), the same in the tray and the classic window; *Big Bold*, *Modern Analog* and *Split Tech* are now **Monochrome Bold**, **Modern Round** and **Left Calendar**.
+- **Defaults** — new settings show the media information in **Centered Studio** and mirror the screen at **30 fps** (a saved choice stays as it is).
+- **GIF Studio** — the red trash can sits next to Play / Pause.
+- **About** — a short list in small print: the projects GxOled was inspired by, its fonts, icons and main libraries (both windows).
+- **Fixes** — *Current setup* named every clock style and running widget (it showed "—" for the newer styles); the media setting is no longer switched off when Windows' media service is not ready yet at sign-in.
+- **Lighter** — the main loop no longer wakes 100 times a second while an animation or widget runs.
 
 Compiled and unit-tested (Linux; Windows in CI); **not verified on a physical base station**. Details: [`docs/WIDGETS.md`](docs/WIDGETS.md) · open points: [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md).
 
 ## Features
 
-- **Clock gallery** — 12 styles: digital standard/large, round/square analog, a Casio-inspired digital dial, six designs after OLED_Customizer (with calendars) and a big segment clock; thumbnails are the real OLED pictures and a live 128 × 64 preview follows every change.
+- **Clock gallery** — 12 styles: Digital Standard and Big, Monochrome Bold, Segment, a Casio-inspired digital dial, round and square analog dials, Modern Round and Square, Clean Digital and two calendar designs; thumbnails are the real OLED pictures and a live 128 × 64 preview follows every change.
 - **OLED burn-in mitigation** — an independent screen shifter plus clock-specific **Random Movements** and **No overlapping Pixels** modes. These distribute static pixel usage; they **do not guarantee** that burn-in cannot occur.
 - **Animations** — SteelClock's **Matrix Rain**, **Hyperspace**, **Star Wars Intro**, **Game of Life** and **Hacker Code**, and GxOled's **Fire**, **Snowfall**, **Pong**, **Bounce**, **Fireworks**, **Rain**, **Aquarium**, **Lava Lamp**, **Plasma**, **3D Wireframe**, **Snake**, **Breakout**, **Falling Blocks** and **Maze** (19 built-ins), with editable / importable / exportable JSON profiles (up to 8 layered widgets of 31 types, any screen size). The Go renderer runs as a supervised helper; GxOled retains control of the USB/OLED connection.
 - **Widgets** — **System Monitor** (own readings plus MSI Afterburner, RTSS, Core Temp, HWiNFO, AIDA64, LibreHardwareMonitor), **Calculator**, **Volume**, **Screen Mirror** (SteelClock) and **Webcam Mirror** (GxOled) on the OLED ([`docs/WIDGETS.md`](docs/WIDGETS.md)).
@@ -58,29 +57,114 @@ Compiled and unit-tested (Linux; Windows in CI); **not verified on a physical ba
 
 ## Gallery
 
-<!--
-  3 x 3 gallery. Every picture is docs/images/gallery/NN.png (01 ... 09, left to right, top to bottom).
-  01 ... 07 hold screenshots of v0.6.2; 08 and 09 are still placeholders until replaced: save your own PNG under the same name, no edit of this file is needed.
-  Instructions: docs/images/gallery/README.md
--->
+Every picture here is drawn by GxOled's own code — the OLED screens by the same functions that draw the base station's display, the window by the settings window's interface code — and regenerated with [`tools/make_readme_images.py`](tools/make_readme_images.py). They are not photographs of the hardware.
+
+<p align="center">
+  <img src="docs/images/oled-slideshow.gif" alt="A slideshow of everything GxOled can show on the OLED: the 12 clock styles, the media screens, the System Monitor, the calculator, the volume widget, GIF Studio's sample and the 19 animations, each with its name" width="408"><br>
+  <sub>The slideshow: 12 clocks, 3 media screens, 6 widget screens, GIF Studio's sample and 19 animations.</sub>
+</p>
+
+### Clocks
+
 <table>
   <tr>
-    <td align="center" valign="top"><a href="docs/images/gallery/01.png"><img src="docs/images/gallery/01.png" alt="The General page: opening mode, language, appearance and Start with Windows" width="270"></a><br><sub>General</sub></td>
-    <td align="center" valign="top"><a href="docs/images/gallery/02.png"><img src="docs/images/gallery/02.png" alt="The Clock page with the Casio Digital Dial on the live OLED panel" width="270"></a><br><sub>Clock</sub></td>
-    <td align="center" valign="top"><a href="docs/images/gallery/03.png"><img src="docs/images/gallery/03.png" alt="The Animations page: 128×64 profiles and profile management" width="270"></a><br><sub>Animations</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-digital-standard.png" alt="The Digital Standard clock style on the OLED" width="200"><br><sub>Digital Standard</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-digital-big.png" alt="The Digital Big clock style on the OLED" width="200"><br><sub>Digital Big</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-monochrome-bold.png" alt="The Monochrome Bold clock style on the OLED" width="200"><br><sub>Monochrome Bold</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-segment.png" alt="The Segment clock style on the OLED" width="200"><br><sub>Segment</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><a href="docs/images/gallery/04.png"><img src="docs/images/gallery/04.png" alt="The Clock page with the Analog Square clock on the live OLED panel" width="270"></a><br><sub>Clock (analog)</sub></td>
-    <td align="center" valign="top"><a href="docs/images/gallery/05.png"><img src="docs/images/gallery/05.png" alt="The Display page: screensaver, burn-in protection, brightness and volume screen time" width="270"></a><br><sub>Display</sub></td>
-    <td align="center" valign="top"><a href="docs/images/gallery/07.png"><img src="docs/images/gallery/07.png" alt="GIF Studio: library, preview, picture and tone settings" width="270"></a><br><sub>GIF Studio</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-casio-digital-dial.png" alt="The Casio Digital Dial clock style on the OLED" width="200"><br><sub>Casio Digital Dial</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-analog-round.png" alt="The Analog Round clock style on the OLED" width="200"><br><sub>Analog Round</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-analog-square.png" alt="The Analog Square clock style on the OLED" width="200"><br><sub>Analog Square</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-modern-round.png" alt="The Modern Round clock style on the OLED" width="200"><br><sub>Modern Round</sub></td>
   </tr>
   <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-modern-square.png" alt="The Modern Square clock style on the OLED" width="200"><br><sub>Modern Square</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-clean-digital.png" alt="The Clean Digital clock style on the OLED" width="200"><br><sub>Clean Digital</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-left-calendar.png" alt="The Left Calendar clock style on the OLED" width="200"><br><sub>Left Calendar</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/clock-right-calendar.png" alt="The Right Calendar clock style on the OLED" width="200"><br><sub>Right Calendar</sub></td>
+  </tr>
+</table>
+
+### Animations
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-matrix.gif" alt="The Matrix Rain animation on the OLED" width="200"><br><sub>Matrix Rain</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-hyperspace.gif" alt="The Hyperspace animation on the OLED" width="200"><br><sub>Hyperspace</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-starwars.gif" alt="The Star Wars Intro animation on the OLED" width="200"><br><sub>Star Wars Intro</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-life.gif" alt="The Game of Life animation on the OLED" width="200"><br><sub>Game of Life</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-hacker.gif" alt="The Hacker Code animation on the OLED" width="200"><br><sub>Hacker Code</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-fire.gif" alt="The Fire animation on the OLED" width="200"><br><sub>Fire</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-snow.gif" alt="The Snowfall animation on the OLED" width="200"><br><sub>Snowfall</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-pong.gif" alt="The Pong animation on the OLED" width="200"><br><sub>Pong</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-bounce.gif" alt="The Bounce animation on the OLED" width="200"><br><sub>Bounce</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-fireworks.gif" alt="The Fireworks animation on the OLED" width="200"><br><sub>Fireworks</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-snake.gif" alt="The Snake animation on the OLED" width="200"><br><sub>Snake</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-breakout.gif" alt="The Breakout animation on the OLED" width="200"><br><sub>Breakout</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-blocks.gif" alt="The Falling Blocks animation on the OLED" width="200"><br><sub>Falling Blocks</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-plasma.gif" alt="The Plasma animation on the OLED" width="200"><br><sub>Plasma</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-wireframe.gif" alt="The 3D Wireframe animation on the OLED" width="200"><br><sub>3D Wireframe</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-rain.gif" alt="The Rain animation on the OLED" width="200"><br><sub>Rain</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-lava.gif" alt="The Lava Lamp animation on the OLED" width="200"><br><sub>Lava Lamp</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-maze.gif" alt="The Maze animation on the OLED" width="200"><br><sub>Maze</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/anim-aquarium.gif" alt="The Aquarium animation on the OLED" width="200"><br><sub>Aquarium</sub></td>
+  </tr>
+</table>
+
+### Widgets, media and GIF Studio
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/monitor-three-columns.png" alt="System Monitor, 3 columns" width="200"><br><sub>System Monitor · 3 columns</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/monitor-meter-bars.png" alt="System Monitor, meter bars" width="200"><br><sub>System Monitor · meter bars</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/monitor-compact-split.png" alt="System Monitor, compact split" width="200"><br><sub>System Monitor · compact split</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/monitor-history.png" alt="System Monitor, history graphs" width="200"><br><sub>System Monitor · history graphs</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/calculator.png" alt="The calculator after (128+40)*2" width="200"><br><sub>Calculator</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/volume.gif" alt="The volume widget: Windows volume and a live left / right level meter" width="200"><br><sub>Volume</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/media-centered-studio.png" alt="Media screen, Centered Studio" width="200"><br><sub>Media · Centered Studio</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/media-modern-card.png" alt="Media screen, Modern Card" width="200"><br><sub>Media · Modern Card</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/oled/media-classic.png" alt="Media screen, Classic" width="200"><br><sub>Media · Classic</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/gif-studio-sample.gif" alt="GIF Studio's sample GIF as the OLED shows it" width="200"><br><sub>GIF Studio · sample GIF</sub></td>
+  </tr>
+</table>
+
+### Settings window
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/gallery/01.png" alt="General: opening mode, language, appearance and Start with Windows" width="270"><br><sub>General</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/02.png" alt="Clock: the gallery of 12 styles and the Live OLED panel" width="270"><br><sub>Clock</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/03.png" alt="Animations: the 19 built-in profiles, Fireworks playing" width="270"><br><sub>Animations</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/gallery/04.png" alt="GIF Studio: library, preview with the trash can next to Pause, picture settings" width="270"><br><sub>GIF Studio</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/05.png" alt="Media: Show media metadata and the media styles, Centered Studio selected" width="270"><br><sub>Media</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/06.png" alt="Widgets: Screen Mirror and Webcam Mirror, the System Monitor running" width="270"><br><sub>Widgets</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/gallery/07.png" alt="Display: screensaver, burn-in protection, brightness and volume screen time" width="270"><br><sub>Display</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/08.png" alt="About: links, credits and licence" width="270"><br><sub>About</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/09.png" alt="The Clock page in the light theme, in Turkish" width="270"><br><sub>Light theme · Türkçe</sub></td>
   </tr>
 </table>
 
 ## Get started
 
-1. Download [**`GxOled.Advanced.v0.9.0.exe`**](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/download/v0.9.0/GxOled.Advanced.v0.9.0.exe) from the [v0.9.0 release](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v0.9.0). To verify it, compare its SHA-256 with `SHA256SUMS.txt` (next to the download, `sha256sum -c SHA256SUMS.txt` does it).
+1. Download [**`GxOled.Advanced.v1.0.0.exe`**](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/download/v1.0.0/GxOled.Advanced.v1.0.0.exe) from the [v1.0.0 release](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.0.0). To verify it, compare its SHA-256 with `SHA256SUMS.txt` (next to the download, `sha256sum -c SHA256SUMS.txt` does it).
 2. Connect a supported **SteelSeries base station** over USB and run GxOled.
 3. Open **Settings** (using the tray icon or the configured window mode). Select **Clock**, **Animations**, **GIF Studio**, or **Display**.
 4. Use **Display → Clock burn-in protection** for clock movement, and **Display → OLED screen shift** for whole-screen shifting.
@@ -233,7 +317,7 @@ For direct USB permissions on Linux, review [`11-steelseries-arctis-nova.rules`]
 <summary><strong>7. Logo, gallery, changelog and release workflow</strong></summary>
 
 - **Logo and icons:** [`docs/BRANDING.md`](docs/BRANDING.md) lists every file and the colour rule (black = running, red = no base station). `python3 tools/make_branding.py` re-creates the icons, the ICO, the banner and the social-preview picture from one description of the mark.
-- **Gallery:** the nine slots are `docs/images/gallery/01.png … 09.png`; replace a file to fill a slot ([`docs/images/gallery/README.md`](docs/images/gallery/README.md)).
+- **Gallery:** every README picture is made by `python3 tools/make_readme_images.py` from the application's own drawing code (`gxoled_ui/examples/readme_shots.rs` and the Go helper); see [`docs/images/gallery/README.md`](docs/images/gallery/README.md).
 - **Changelog:** `CHANGELOG.md` is the only place where a change is written in full. The *Changelogs* section below is generated from it, one collapsed block per version, and must not be edited by hand.
 - **Release page:** the GitHub release body is `release-notes/vX.Y.Z.md` — short descriptive headings only — plus one line with the commit, the SHA-256 and the verification status.
 - **Making a release:** bump the version (`Cargo.toml`, the six workspace entries of `Cargo.lock`, the `GxOled Advanced vX.Y.Z` label in `settings_window.rs`), update the changelog, the release notes, the download links in this README and run the sync script; push the work branch and wait for the *Build* workflow; then push `release/vX.Y.Z-advanced`. Details and the rules for tags and branches: [`docs/BRANCHES-AND-RELEASES.md`](docs/BRANCHES-AND-RELEASES.md).
@@ -246,6 +330,28 @@ For direct USB permissions on Linux, review [`11-steelseries-arctis-nova.rules`]
 One collapsed block per version, newest first. The blocks are generated from [`CHANGELOG.md`](CHANGELOG.md) by `tools/sync_readme_changelog.py` — edit the changelog, not this section. The GitHub release pages only carry short headings.
 
 <!-- CHANGELOGS:START — generated from CHANGELOG.md by tools/sync_readme_changelog.py; do not edit by hand -->
+<details>
+<summary><b>v1.0.0</b> — first stable release: the clock gallery in a new order, new defaults, GIF Studio's trash can by Play / Pause, short credits, a README gallery of every screen</summary>
+
+- **Clock gallery in a new order** (left to right): Digital Standard, Digital Big, Monochrome Bold, Segment, Casio Digital Dial, Analog Round, Analog Square, Modern Round, Modern Square, Clean Digital, Left Calendar, Right Calendar. One list (`ConfigClockStyle::ALL`, `ids::CLOCK_STYLES`) orders the modern window's gallery, the tray's *Clock style* menu (its *Digital* and *Analog* submenus each keep that order) and the classic window's radio buttons (five in the first column, seven in the second; their control ids did not change). New tests pin the order and the names, that every gallery tile selects its own style and that the classic window's ids map back to their styles.
+- **Three styles renamed:** *Big Bold* → **Monochrome Bold** (*Monokrom Kalın*), *Modern Analog* → **Modern Round** (*Modern Yuvarlak*), *Split Tech* → **Left Calendar** (*Takvimli Sol*) — in the gallery, the tray, the classic window and *Current setup*. The settings file keeps the old names (`BigBold`, `ModernAnalog`, `SplitTech`), so a saved choice stays selected.
+- **New defaults** (for settings nobody has changed; a saved choice stays as it is): *Show media metadata* stays on and the media style is **Centered Studio** (was *Classic text*); Screen Mirror runs at **30 fps** (was 15). 30 captures per second cost about twice the CPU of 15 (the whole screen is copied and dithered twice as often; not measured on Windows here) — 10 and 15 fps stay available.
+- **Fix — *Show media* switched itself off.** When Windows' media service (`GlobalSystemMediaTransportControlsSessionManager`) could not be reached while GxOled started — typically at sign-in with *Start with Windows*, before the service is ready — the tray set *Show media* to off and the next save kept it off. The setting is no longer touched: GxOled asks for the service again every 30 s until it answers (`os/windows.rs`); where a system has no media information at all, the tray entry is only greyed out.
+- **GIF Studio:** the small red trash can sits in the *Preview* header now, left of *Play* / *Pause*, at the same height (35 px) and with the same rounded corners as the buttons — instead of above the source preview. Same action as before (stop the GIF if it plays, put the sample back, paused, *Cover*).
+- **About → Credits** is a short list in small print instead of the paragraph about the projects GxOled grew from: *Inspired by* JerwuQu/ggoled (the base station's protocol), pozitronik/steelclock-go (animations and widgets), 0z-zy/OLED_Customizer (clock, media and monitor designs) and D4rkTT/GGIF-Studio (GIF processing); *Fonts and icons* (Inter, Pixel Operator, DejaVu Sans, Tiny5, DSEG14, Lucide); *Libraries* (SDL3, hidapi, resvg, windows-rs, image, gopsutil, go-wca, go-dsp). The licence card says in one sentence where every component and its licence are listed (`THIRD_PARTY_NOTICES.md`, next to each download). The classic window's About page shows the same list.
+- **Fix — *Current setup* (modern window)** showed "—" as the clock style for Segment and the six designs added in v0.8.0; it names every style now. Its *Animation* row also names the System Monitor, the Calculator and the Volume widget while they run (it said "None (clock)"; only the two mirrors were named).
+- **README: a gallery of everything GxOled shows.** A slideshow of all 41 OLED screens (12 clocks, 19 animations, 3 media styles, 4 monitor layouts, calculator, volume, the GIF Studio sample) with their names; tables of the same pictures (animations and the volume screen move); the nine pages of the settings window; and a new tour of the window at the top (0.8 MB instead of 4.7 MB). Nothing is drawn by hand or photographed: `gxoled_ui/examples/readme_shots.rs` renders the window pages with the interface code and the OLED screens with the functions that draw the base station's display, the Go helper records its own animations, and `tools/make_readme_images.py` (Rust, Go, Pillow) frames and encodes them into about 6.3 MB of pictures. `docs/images/gallery/README.md` says how to run it.
+- **Optimisation review** (memory, CPU, size, CI, repository):
+  - While an animation or a widget runs and no settings window is open, the main loop now wakes every 50 ms instead of every 10 ms (about 80 fewer wake-ups a second). Since v0.9.0 the render thread draws those frames itself (`DrawLayer::Live`); the loop only checks that they keep coming. With a window open it stays at 10 ms.
+  - Checked and kept: the render thread sends a frame only when it changed (or once a second); the release build uses LTO and is stripped; the Go helper is built with `-s -w`; the Rust crate list is unchanged (140 crates, `THIRD_PARTY_NOTICES.md` checked again).
+  - Not done, on purpose: compressing the embedded 4.9 MB Go helper would make the EXE about 3 MB smaller, but an EXE that unpacks another EXE is a classic false-positive pattern for virus scanners — not worth it for a first stable release.
+  - CI: the *Build* workflow's old tag-triggered *Publish release* job (MinGW build and Flatpak, no checksums) is removed; `release.yml` is the only workflow that publishes. Every *Build* run since v0.7.0 failed; in the one whose jobs could be read (v0.9.0's `main`) only the Linux *Flatpak build* job failed (exit code 1 after about 2½ minutes, most likely before anything is compiled; its log could not be read from here). GxOled Advanced ships for Windows only, so that job is now `continue-on-error`: it still runs and shows its result, but the run reports the jobs that matter (`docs/KNOWN-ISSUES.md`).
+  - Removed `docs/images/f91w_ref_original128.png` (referenced nowhere). The Go helper's `-animation` help text no longer names `clock` (a built-in removed in v0.9.0); the helper was rebuilt (sha256 `c5fd8cee…`, 4,875,776 bytes).
+- **Documentation:** `docs/WIDGETS.md` (defaults), `docs/GIF-STUDIO.md` (trash can), `docs/MODERN-UI.md`, `docs/KNOWN-ISSUES.md` (state of v1.0.0, *Show media* no longer switched off, CI), `docs/BRANCHES-AND-RELEASES.md` (current releases), `docs/README.md`, `THIRD_PARTY_NOTICES.md` (the new names of the OLED_Customizer styles).
+- **Verification status (be precise):** Rust: compiled and unit-tested on Linux (`gxoled_app` 59, `gxoled_draw` 66, `gxoled_lib` 2, `gxoled_studio` 58, `gxoled_ui` 9 + 40 interaction tests; the new example compiles and made the README pictures); the Windows code type-checked on Linux for `x86_64-pc-windows-gnu` and `x86_64-pc-windows-msvc` (warnings denied, with tests and examples) and built as a MinGW release EXE that embeds the new helper; the Windows MSVC build and its tests — including the Windows-only tests changed here (every gallery tile selects its own style, the 30 fps chip) — and the helper smoke test run in CI for the commit named in the release notes. Go: `gofmt`, `go vet` (Linux and Windows), `go mod tidy -diff`, `go test ./...` and `go test -race ./...` pass on Linux; the Windows helper was built three times (twice with `build-windows.sh`, once from scratch with `-a`) with identical bytes (sha256 `c5fd8cee…`, 4,875,776 bytes). The changed pages (Clock, GIF Studio, Media, Widgets, About; English and Turkish) and every README picture were rendered and looked at. **Not verified on a physical PC / base station:** everything in v1.0.0 on a real desktop and OLED — the new order in the tray and the classic window, the trash can, the new defaults, *Show media* after a real sign-in, the main loop's pace while an animation runs, the classic window's credits text.
+
+</details>
+
 <details>
 <summary><b>v0.9.0</b> — fun animations, Volume widget, CPU temperature from Afterburner and Core Temp, the v0.8.0 feedback fixed</summary>
 

@@ -18,20 +18,21 @@ pub const STYLE_RIGHT_CAL: u32 = 343;
 pub const STYLE_MODERN_ANALOG: u32 = 344;
 pub const STYLE_MODERN_SQUARE: u32 = 345;
 pub const STYLE_SEGMENT: u32 = 346;
-/// Every clock style, in gallery order.
+/// Every clock style, in gallery order: left to right (v1.0.0 order; `ConfigClockStyle::ALL` in the app has the same
+/// order).
 pub const CLOCK_STYLES: [u32; 12] = [
     STYLE_DIGITAL,
     STYLE_DIGITAL_BOLD,
+    STYLE_BIG_BOLD,
+    STYLE_SEGMENT,
+    STYLE_CASIO,
     STYLE_ANALOG_ROUND,
     STYLE_ANALOG_SQUARE,
-    STYLE_CASIO,
-    STYLE_CLEAN,
-    STYLE_BIG_BOLD,
-    STYLE_SPLIT,
-    STYLE_RIGHT_CAL,
     STYLE_MODERN_ANALOG,
     STYLE_MODERN_SQUARE,
-    STYLE_SEGMENT,
+    STYLE_CLEAN,
+    STYLE_SPLIT,
+    STYLE_RIGHT_CAL,
 ];
 
 pub const TIME_OFF: u32 = 320;
