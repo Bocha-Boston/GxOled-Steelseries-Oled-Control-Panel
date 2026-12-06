@@ -1,9 +1,8 @@
 //! Bridge between the modern windows (`modern_window` + the `gxoled_ui` crate) and the application.
 //!
-//! Everything here runs on the main (UI) thread, so the state lives in thread-locals. It mirrors the classic
-//! `settings_window` one for one: the same control ids map to the same `MenuEvent`s, profiles are read from and
-//! written to the same files, and nothing in the classic window is touched. If anything here goes wrong the
-//! dispatcher (`settings_ui`) simply falls back to the classic window.
+//! Everything here runs on the main (UI) thread, so the state lives in thread-locals. Control ids map to the
+//! `MenuEvent`s the tray menu sends too; profiles are read from and written to the files of `profile_files`. If
+//! anything here panics, the dispatcher (`settings_ui`) stops using the window for the session and says so.
 //!
 //! Re-entrancy: no `RefCell` borrow is ever held across a call into `modern_window` or across a modal dialog.
 
@@ -17,14 +16,17 @@ use gxoled_lib::Bitmap;
 use gxoled_ui::{
     Ui, ids,
     model::{Image, Lang, Page, StudioModel, UiEvent},
+    theme::ThemeId,
 };
 
 use super::{
-    ClockBurnInMode, Config, ConfigClockStyle, ConfigLanguage, ConfigMediaStyle, ConfigQuitMode, ConfigShiftMode, ConfigTheme,
-    ConfigTimeMode, ConfigUiMode, ConfigUiStyle, GoAnimation, MenuEvent, StatusNotifyMode,
+    ClockBurnInMode, Config, ConfigAudioSource, ConfigClockStyle, ConfigLanguage, ConfigMediaStyle, ConfigQuitMode, ConfigShiftMode,
+    ConfigTheme, ConfigTimeMode, ConfigUiMode, GoAnimation, MenuEvent, StatusNotifyMode,
+    audio::OutputInfo,
     battery::BatteryOverlayMode,
     modern_window::{self, Kind},
-    settings_window::{self as classic, ProfileEntry},
+    profile_files::{self, ProfileEntry},
+    shell,
 };
 
 // ───────────────────────── state ─────────────────────────
@@ -38,6 +40,8 @@ struct Snapshot {
     theme: ConfigTheme,
     /// What the gallery previews depend on: 12-hour clock, Turkish.
     thumbs_for: (bool, bool),
+    /// The output chosen for the visualizer (Manual): endpoint ID and the name it had; `None`: the default output.
+    audio_output: Option<(String, Option<String>)>,
 }
 
 struct EditorCtx {
@@ -60,6 +64,8 @@ struct Bridge {
     connected: bool,
     /// Product name of the connected base station (empty until one is found).
     device_name: String,
+    /// The outputs the visualizer can listen to, as last listed (Media page).
+    outputs: Vec<OutputInfo>,
     oled: Vec<bool>,
     oled_live: bool,
     studio: StudioModel,
@@ -134,6 +140,12 @@ fn snapshot(c: &Config) -> Snapshot {
             BatteryOverlayMode::WhenLow => ids::BATTERY_LOW,
             BatteryOverlayMode::Always => ids::BATTERY_ALWAYS,
         },
+        // The time of "On change" stays marked in every mode (its row says what it is for).
+        ids::BATTERY_SECS_BASE
+            + super::battery::SHOW_FOR_CHOICES
+                .iter()
+                .position(|s| *s == super::battery::normalize_show_for(c.battery_overlay_secs))
+                .unwrap_or(0) as u32,
         match c.quit_mode {
             ConfigQuitMode::Screensaver => ids::QUIT_SCREENSAVER,
             ConfigQuitMode::StockUi => ids::QUIT_STOCK_UI,
@@ -147,14 +159,7 @@ fn snapshot(c: &Config) -> Snapshot {
             ConfigLanguage::English => ids::LANG_EN,
             ConfigLanguage::Turkish => ids::LANG_TR,
         },
-        match c.theme {
-            ConfigTheme::Light => ids::THEME_LIGHT,
-            ConfigTheme::Dark => ids::THEME_DARK,
-        },
-        match c.ui_style {
-            ConfigUiStyle::Modern => ids::UI_MODERN,
-            ConfigUiStyle::Classic => ids::UI_CLASSIC,
-        },
+        theme_of(c.theme).id(),
     ];
     checked.extend(gxoled_ui::studio_bind::checked_ids(&c.animation_settings));
     if c.idle_timeout {
@@ -169,6 +174,10 @@ fn snapshot(c: &Config) -> Snapshot {
     if c.audio_visualizer {
         checked.push(ids::VISUALIZER);
     }
+    checked.push(match c.audio_source {
+        ConfigAudioSource::Automatic => ids::AUDIO_SOURCE_AUTO,
+        ConfigAudioSource::Manual => ids::AUDIO_SOURCE_MANUAL,
+    });
     match c.widget {
         Some(super::widgets::WidgetKind::ScreenMirror) => checked.push(ids::WIDGET_SCREEN_ON),
         Some(super::widgets::WidgetKind::WebcamMirror) => checked.push(ids::WIDGET_WEBCAM_ON),
@@ -186,7 +195,57 @@ fn snapshot(c: &Config) -> Snapshot {
         language: c.language,
         theme: c.theme,
         thumbs_for: (c.time_mode == ConfigTimeMode::H12, c.language == ConfigLanguage::Turkish),
+        audio_output: c.audio_output_id.clone().map(|id| (id, c.audio_output_name.clone())),
     }
+}
+
+/// One row of the Media page's list of outputs: label, hint, and what choosing it sends (`None`: the default output
+/// of Windows).
+struct OutputRow {
+    label: String,
+    hint: Option<String>,
+    target: Option<(String, String)>,
+}
+
+/// The list of outputs (Media page, Manual): the default output of Windows, every output Windows offers, and the
+/// chosen one while it is not connected (so the choice stays visible). Returns the rows and the row of the choice.
+fn output_rows(outputs: &[OutputInfo], chosen: Option<&(String, Option<String>)>, tr: bool) -> (Vec<OutputRow>, usize) {
+    let t = |en: &str, tr_text: &str| if tr { tr_text.to_owned() } else { en.to_owned() };
+    let default_name = outputs.iter().find(|o| o.default).map(|o| o.name.clone());
+    let mut rows = vec![OutputRow { label: t("Windows default output", "Windows varsayılan çıkışı"), hint: default_name, target: None }];
+    // Room for every output but one (the default row is the first); the chosen one is kept if there are more.
+    let room = ids::AUDIO_OUTPUT_MAX as usize - 2;
+    let mut shown: Vec<&OutputInfo> = outputs.iter().collect();
+    if let Some(at) = chosen.and_then(|(id, _)| shown.iter().position(|o| o.id == *id)).filter(|at| *at >= room) {
+        shown.swap(at, room - 1);
+    }
+    shown.truncate(room);
+    rows.extend(shown.iter().map(|o| OutputRow {
+        label: o.name.clone(),
+        hint: o.default.then(|| t("default", "varsayılan")),
+        target: Some((o.id.clone(), o.name.clone())),
+    }));
+    let selected = match chosen {
+        None => 0,
+        Some((id, name)) => match shown.iter().position(|o| o.id == *id) {
+            Some(at) => at + 1,
+            None => {
+                let name = name.clone().unwrap_or_else(|| t("The chosen output", "Seçilen çıkış"));
+                rows.push(OutputRow { label: name.clone(), hint: Some(t("not connected", "bağlı değil")), target: Some((id.clone(), name)) });
+                rows.len() - 1
+            }
+        },
+    };
+    (rows, selected)
+}
+
+/// Put the list of outputs into the window's model, with its chosen row checked.
+fn apply_outputs(ui: &mut Ui, snap: &Snapshot, outputs: &[OutputInfo]) {
+    let (rows, selected) = output_rows(outputs, snap.audio_output.as_ref(), snap.language == ConfigLanguage::Turkish);
+    ui.model.audio_outputs = rows.into_iter().map(|r| (r.label, r.hint)).collect();
+    let range = ids::AUDIO_OUTPUT_BASE..ids::AUDIO_OUTPUT_BASE + ids::AUDIO_OUTPUT_MAX;
+    ui.model.checked.retain(|id| !range.contains(id));
+    ui.model.checked.push(ids::AUDIO_OUTPUT_BASE + selected as u32);
 }
 
 /// The gallery id of a clock style (`ConfigClockStyle::ALL` and `ids::CLOCK_STYLES` share their order).
@@ -267,16 +326,42 @@ fn lang_of(l: ConfigLanguage) -> Lang {
     if l == ConfigLanguage::Turkish { Lang::Tr } else { Lang::En }
 }
 
+/// The window theme of a config theme (the config file keeps `ConfigTheme`'s own names).
+fn theme_of(t: ConfigTheme) -> ThemeId {
+    match t {
+        ConfigTheme::Light => ThemeId::Light,
+        ConfigTheme::Dark => ThemeId::Dark,
+        ConfigTheme::Black => ThemeId::Black,
+        ConfigTheme::Arctic => ThemeId::Arctic,
+        ConfigTheme::Crimson => ThemeId::Crimson,
+        ConfigTheme::Violet => ThemeId::Violet,
+        ConfigTheme::Sand => ThemeId::Sand,
+    }
+}
+
+fn config_theme_of(t: ThemeId) -> ConfigTheme {
+    match t {
+        ThemeId::Light => ConfigTheme::Light,
+        ThemeId::Dark => ConfigTheme::Dark,
+        ThemeId::Black => ConfigTheme::Black,
+        ThemeId::Arctic => ConfigTheme::Arctic,
+        ThemeId::Crimson => ConfigTheme::Crimson,
+        ThemeId::Violet => ConfigTheme::Violet,
+        ThemeId::Sand => ConfigTheme::Sand,
+    }
+}
+
 /// Push `snap` into a UI model. `follow_running` moves the list selection to the playing profile.
-fn apply_snapshot(ui: &mut Ui, snap: &Snapshot, entries: &[ProfileEntry], follow_running: bool) {
+fn apply_snapshot(ui: &mut Ui, snap: &Snapshot, entries: &[ProfileEntry], outputs: &[OutputInfo], follow_running: bool) {
     if ui.model.thumbs.is_empty() || THUMBS_FOR.with(|t| t.get()) != Some(snap.thumbs_for) {
         ui.model.thumbs = thumbnails(snap.thumbs_for.0, snap.thumbs_for.1);
         THUMBS_FOR.with(|t| t.set(Some(snap.thumbs_for)));
     }
     ui.model.checked = snap.checked.clone();
+    apply_outputs(ui, snap, outputs);
     ui.model.brightness = snap.brightness;
     ui.model.lang = lang_of(snap.language);
-    ui.model.dark = snap.theme == ConfigTheme::Dark;
+    ui.model.theme = theme_of(snap.theme);
     let running = running_index(entries, &snap.running);
     ui.model.profile_running = running;
     if follow_running {
@@ -292,7 +377,7 @@ fn version_label() -> String {
 }
 
 fn qr_image() -> Option<Image> {
-    let (w, h, px) = classic::load_embedded_qr()?;
+    let (w, h, px) = shell::load_embedded_qr()?;
     let mut rgba = Vec::with_capacity(px.len() * 4);
     for p in px {
         rgba.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8, 255]);
@@ -315,13 +400,14 @@ pub fn init(tx: Sender<MenuEvent>, config: &Config) {
             qr: None,
             connected: false,
             device_name: String::new(),
+            outputs: Vec::new(),
             oled: vec![false; 128 * 64],
             oled_live: true,
             studio: StudioModel::default(),
             editor: None,
         });
     });
-    modern_window::install(modern_window::Hooks { on_event, on_first_paint, on_modal_tick });
+    modern_window::install(modern_window::Hooks { on_event, on_modal_tick });
 }
 
 static FRAME_TAP: std::sync::OnceLock<gxoled_draw::FrameTap> = std::sync::OnceLock::new();
@@ -340,44 +426,6 @@ fn on_modal_tick(kind: Kind) {
     }
 }
 
-fn marker_path() -> Option<PathBuf> {
-    directories::BaseDirs::new().map(|d| d.config_dir().join("GxOled").join(".modern-ui-pending"))
-}
-
-/// Set just before the first modern window is created and cleared after its first successful paint. If it is
-/// still there at the next start, the previous start never got that far and the app falls back to classic.
-pub fn arm_crash_guard() {
-    if let Some(p) = marker_path() {
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(p, b"modern ui start in progress");
-    }
-}
-
-pub fn clear_crash_guard() {
-    if let Some(p) = marker_path() {
-        let _ = std::fs::remove_file(p);
-    }
-}
-
-/// True (and the marker removed) if the previous modern start did not complete.
-pub fn take_crash_guard() -> bool {
-    match marker_path() {
-        Some(p) if p.exists() => {
-            let _ = std::fs::remove_file(p);
-            true
-        }
-        _ => false,
-    }
-}
-
-fn on_first_paint(kind: Kind) {
-    if kind == Kind::Settings {
-        clear_crash_guard();
-    }
-}
-
 fn settings_title() -> String {
     t("GxOled — Settings", "GxOled — Ayarlar")
 }
@@ -390,9 +438,8 @@ fn ensure_settings() -> Result<(), String> {
     if modern_window::exists(Kind::Settings) {
         return Ok(());
     }
-    arm_crash_guard();
     let built = with_bridge(|b| {
-        b.entries = classic::profile_entries();
+        b.entries = profile_files::entries(lang() == Lang::Tr);
         if b.qr.is_none() {
             b.qr = qr_image();
         }
@@ -409,30 +456,20 @@ fn ensure_settings() -> Result<(), String> {
         ui.model.oled_live = b.oled_live;
         ui.model.studio = b.studio.clone();
         if let Some(s) = b.snapshot.clone() {
-            apply_snapshot(&mut ui, &s, &b.entries, true);
+            apply_snapshot(&mut ui, &s, &b.entries, &b.outputs, true);
         }
-        (ui, b.theme == ConfigTheme::Dark)
+        (ui, theme_of(b.theme))
     });
-    let Some((ui, dark)) = built else {
-        clear_crash_guard();
-        return Err("modern UI bridge is not initialised".to_owned());
+    let Some((ui, theme)) = built else {
+        return Err("the settings window is not initialised".to_owned());
     };
-    let result = modern_window::create(Kind::Settings, &settings_title(), dark, ui);
-    if result.is_err() {
-        clear_crash_guard();
-    }
-    result
+    modern_window::create(Kind::Settings, &settings_title(), theme, ui)
 }
 
 pub fn open() -> Result<(), String> {
     ensure_settings()?;
     modern_window::show(Kind::Settings);
     Ok(())
-}
-
-pub fn hide() {
-    modern_window::hide(Kind::Settings);
-    modern_window::hide(Kind::Editor);
 }
 
 pub fn failed() -> bool {
@@ -454,15 +491,15 @@ pub fn sync(config: &Config) {
         } else {
             let running_changed = b.snapshot.as_ref().map(|s| &s.running) != Some(&snap.running);
             b.snapshot = Some(snap.clone());
-            Some((b.entries.clone(), running_changed))
+            Some((b.entries.clone(), b.outputs.clone(), running_changed))
         }
     })
     .flatten();
-    let Some((entries, running_changed)) = changed else { return };
-    modern_window::with_ui(Kind::Settings, |ui| apply_snapshot(ui, &snap, &entries, running_changed));
+    let Some((entries, outputs, running_changed)) = changed else { return };
+    modern_window::with_ui(Kind::Settings, |ui| apply_snapshot(ui, &snap, &entries, &outputs, running_changed));
     modern_window::with_ui(Kind::Editor, |ui| {
         ui.model.lang = lang_of(snap.language);
-        ui.model.dark = snap.theme == ConfigTheme::Dark;
+        ui.model.theme = theme_of(snap.theme);
         ui.invalidate();
     });
 }
@@ -482,13 +519,13 @@ pub fn localize(language: ConfigLanguage) {
 
 pub fn set_theme(theme: ConfigTheme) {
     with_bridge(|b| b.theme = theme);
-    let dark = theme == ConfigTheme::Dark;
+    let theme = theme_of(theme);
     for kind in [Kind::Settings, Kind::Editor] {
         modern_window::with_ui(kind, |ui| {
-            ui.model.dark = dark;
+            ui.model.theme = theme;
             ui.invalidate();
         });
-        modern_window::apply_theme(kind, dark);
+        modern_window::apply_theme(kind, theme);
     }
 }
 
@@ -532,6 +569,29 @@ pub fn preview(bitmap: &Bitmap, live: bool) {
         }
     });
     modern_window::present_oled(Kind::Settings);
+}
+
+/// The outputs the visualizer can listen to (listed by `audio::scan_outputs`); the window is redrawn when they
+/// changed.
+pub fn set_audio_outputs(outputs: Vec<OutputInfo>) {
+    let changed = with_bridge(|b| {
+        if b.outputs == outputs {
+            return None;
+        }
+        b.outputs = outputs.clone();
+        b.snapshot.clone()
+    })
+    .flatten();
+    let Some(snap) = changed else { return };
+    modern_window::with_ui(Kind::Settings, |ui| {
+        apply_outputs(ui, &snap, &outputs);
+        ui.invalidate();
+    });
+}
+
+/// `true` while the settings window is on screen showing the Media page (where the outputs are listed).
+pub fn media_page_visible() -> bool {
+    modern_window::is_visible(Kind::Settings) && modern_window::with_ui(Kind::Settings, |ui| ui.model.page == Page::Media).unwrap_or(false)
 }
 
 /// `true` while the settings window is on screen showing the GIF Studio page.
@@ -605,8 +665,11 @@ fn on_event(kind: Kind, event: UiEvent) {
     }
 }
 
-/// The classic window's control-id → event table, verbatim (the modern UI reuses the ids).
+/// Control id → the event the tray menu sends for the same setting.
 fn menu_event_for(id: u32) -> Option<MenuEvent> {
+    if let Some(theme) = ThemeId::from_id(id) {
+        return Some(MenuEvent::SetTheme(config_theme_of(theme)));
+    }
     Some(match id {
         ids::MODE_TRAY => MenuEvent::SetUiMode(ConfigUiMode::Tray),
         ids::MODE_WINDOW => MenuEvent::SetUiMode(ConfigUiMode::Window),
@@ -627,10 +690,6 @@ fn menu_event_for(id: u32) -> Option<MenuEvent> {
         ids::TIME_12 => MenuEvent::SetTimeMode(ConfigTimeMode::H12),
         ids::LANG_EN => MenuEvent::SetLanguage(ConfigLanguage::English),
         ids::LANG_TR => MenuEvent::SetLanguage(ConfigLanguage::Turkish),
-        ids::THEME_LIGHT => MenuEvent::SetTheme(ConfigTheme::Light),
-        ids::THEME_DARK => MenuEvent::SetTheme(ConfigTheme::Dark),
-        ids::UI_MODERN => MenuEvent::SetUiStyle(ConfigUiStyle::Modern),
-        ids::UI_CLASSIC => MenuEvent::SetUiStyle(ConfigUiStyle::Classic),
         ids::QUIT => MenuEvent::Quit,
         ids::STARTUP => MenuEvent::ToggleStartupFromWindow,
         ids::GIF_ADD => MenuEvent::OpenGifPickerFromWindow,
@@ -656,6 +715,8 @@ fn menu_event_for(id: u32) -> Option<MenuEvent> {
         ids::IDLE => MenuEvent::ToggleIdleFromWindow,
         ids::MEDIA => MenuEvent::ToggleMediaFromWindow,
         ids::VISUALIZER => MenuEvent::ToggleVisualizer,
+        ids::AUDIO_SOURCE_AUTO => MenuEvent::SetAudioSource(ConfigAudioSource::Automatic),
+        ids::AUDIO_SOURCE_MANUAL => MenuEvent::SetAudioSource(ConfigAudioSource::Manual),
         ids::WIDGET_SCREEN => MenuEvent::ToggleWidget(super::widgets::WidgetKind::ScreenMirror),
         ids::WIDGET_WEBCAM => MenuEvent::ToggleWidget(super::widgets::WidgetKind::WebcamMirror),
         ids::WIDGET_MONITOR => MenuEvent::ToggleWidget(super::widgets::WidgetKind::SystemMonitor),
@@ -667,6 +728,9 @@ fn menu_event_for(id: u32) -> Option<MenuEvent> {
         id if ids::is_widget_setting(id) => MenuEvent::WidgetSetting(id),
         id if (ids::VOLUME_HOLD_BASE..ids::VOLUME_HOLD_BASE + super::VOLUME_OSD_HOLD_CHOICES_MS.len() as u32).contains(&id) => {
             MenuEvent::SetVolumeOsdHold(super::VOLUME_OSD_HOLD_CHOICES_MS[(id - ids::VOLUME_HOLD_BASE) as usize])
+        }
+        id if (ids::BATTERY_SECS_BASE..ids::BATTERY_SECS_BASE + super::battery::SHOW_FOR_CHOICES.len() as u32).contains(&id) => {
+            MenuEvent::SetBatteryOverlaySecs(super::battery::SHOW_FOR_CHOICES[(id - ids::BATTERY_SECS_BASE) as usize])
         }
         _ => return None,
     })
@@ -681,9 +745,22 @@ fn settings_action(id: u32) {
         send(MenuEvent::StudioAction(id));
         return;
     }
+    if (ids::AUDIO_OUTPUT_BASE..ids::AUDIO_OUTPUT_BASE + ids::AUDIO_OUTPUT_MAX).contains(&id) {
+        // The row's output, from the list the window shows.
+        let target = with_bridge(|b| {
+            let chosen = b.snapshot.as_ref().and_then(|s| s.audio_output.clone());
+            let (rows, _) = output_rows(&b.outputs, chosen.as_ref(), b.language == ConfigLanguage::Turkish);
+            rows.into_iter().nth((id - ids::AUDIO_OUTPUT_BASE) as usize).map(|r| r.target)
+        })
+        .flatten();
+        if let Some(target) = target {
+            send(MenuEvent::SetAudioOutput(target));
+        }
+        return;
+    }
     match id {
-        ids::GITHUB => classic::open_github(),
-        ids::KOFI => classic::open_kofi(),
+        ids::GITHUB => shell::open_github(),
+        ids::KOFI => shell::open_kofi(),
         ids::PROFILE_SELECT => profile_use(),
         ids::PROFILE_EDIT => profile_edit(),
         ids::PROFILE_NEW => profile_new(),
@@ -728,7 +805,7 @@ fn selected_entry() -> Option<ProfileEntry> {
 
 /// Reload the profile files and select `select` (a custom file name) or keep the current row.
 fn refresh_profiles(select: Option<String>) {
-    let entries = classic::profile_entries();
+    let entries = profile_files::entries(lang() == Lang::Tr);
     let current = modern_window::with_ui(Kind::Settings, |ui| ui.model.profile_selected);
     let (running, remembered) = with_bridge(|b| {
         b.entries = entries.clone();
@@ -755,15 +832,15 @@ fn profile_use() {
 
 fn profile_edit() {
     let Some(entry) = selected_entry() else { return };
-    let Some(target) = classic::selected_profile_path(&entry) else { return };
-    let content = std::fs::read_to_string(&target).unwrap_or_else(|_| classic::profile_default(entry.animation).to_owned());
-    open_editor(entry, target, classic::pretty_json(&content));
+    let Some(target) = profile_files::path_of(&entry) else { return };
+    let content = std::fs::read_to_string(&target).unwrap_or_else(|_| profile_files::default_text(entry.animation).to_owned());
+    open_editor(entry, target, profile_files::pretty_json(&content));
 }
 
 /// "New" always opens a clean profile named "New Profile", whatever is selected in the list.
 fn profile_new() {
-    let Some((name, target)) = classic::unique_profile_name() else {
-        classic::profile_error("New Profile", &t("Unable to allocate a custom profile filename", "Özel profil dosya adı ayrılamadı"));
+    let Some((name, target)) = profile_files::unique_name() else {
+        shell::error_box("New Profile", &t("Unable to allocate a custom profile filename", "Özel profil dosya adı ayrılamadı"));
         return;
     };
     // Only a proposed file name: nothing is created until the user saves a valid profile.
@@ -775,7 +852,7 @@ fn profile_import() {
     let Some(path) = modal(Kind::Settings, || pick_json(&t("Import profile", "Profil içe aktar"))) else { return };
     let imported = std::fs::read_to_string(&path)
         .map_err(|e| e.to_string())
-        .and_then(|text| classic::create_profile_from_text(&text, &classic::stem_of(&path)));
+        .and_then(|text| profile_files::create_from_text(&text, &profile_files::stem_of(&path)));
     match imported {
         Ok((_, name, notes)) => {
             refresh_profiles(Some(name));
@@ -792,30 +869,30 @@ fn profile_import() {
                 });
             }
         }
-        Err(err) => classic::profile_error(&t("Import failed", "İçe aktarma başarısız"), &err),
+        Err(err) => shell::error_box(&t("Import failed", "İçe aktarma başarısız"), &err),
     }
 }
 
 fn profile_export() {
     let Some(entry) = selected_entry() else { return };
-    let text = classic::selected_profile_path(&entry)
+    let text = profile_files::path_of(&entry)
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_else(|| classic::profile_default(entry.animation).to_owned());
+        .unwrap_or_else(|| profile_files::default_text(entry.animation).to_owned());
     let Some(path) = modal(Kind::Settings, || save_json(&t("Export profile", "Profili dışa aktar"))) else { return };
-    if let Err(err) = std::fs::write(path, classic::pretty_json(&text)) {
-        classic::profile_error(&t("Export failed", "Dışa aktarma başarısız"), &err.to_string());
+    if let Err(err) = std::fs::write(path, profile_files::pretty_json(&text)) {
+        shell::error_box(&t("Export failed", "Dışa aktarma başarısız"), &err.to_string());
     }
 }
 
 fn profile_delete() {
     let Some(entry) = selected_entry() else { return };
     if entry.custom.is_none() {
-        classic::profile_error("GxOled", &t("Built-in profiles cannot be deleted", "Yerleşik profiller silinemez"));
+        shell::error_box("GxOled", &t("Built-in profiles cannot be deleted", "Yerleşik profiller silinemez"));
         return;
     }
-    if let Some(path) = classic::selected_profile_path(&entry) {
+    if let Some(path) = profile_files::path_of(&entry) {
         if let Err(err) = std::fs::remove_file(path) {
-            classic::profile_error("GxOled", &err.to_string());
+            shell::error_box("GxOled", &err.to_string());
             return;
         }
     }
@@ -857,16 +934,15 @@ fn display_name(entry: &ProfileEntry, content: &str) -> String {
 }
 
 fn open_editor(entry: ProfileEntry, target: PathBuf, content: String) {
-    let (dark, snap) = with_bridge(|b| (b.theme == ConfigTheme::Dark, b.snapshot.clone())).unwrap_or((true, None));
+    let (theme, snap) = with_bridge(|b| (theme_of(b.theme), b.snapshot.clone())).unwrap_or((ThemeId::Dark, None));
     if !modern_window::exists(Kind::Editor) {
         let mut ui = Ui::new();
         if let Some(s) = &snap {
             ui.model.lang = lang_of(s.language);
         }
-        ui.model.dark = dark;
-        if let Err(err) = modern_window::create(Kind::Editor, &editor_title(), dark, ui) {
-            eprintln!("GxOled modern editor failed: {err}; using the classic editor");
-            classic::open_profile_editor_with(entry, target, content);
+        if let Err(err) = modern_window::create(Kind::Editor, &editor_title(), theme, ui) {
+            eprintln!("GxOled profile editor failed: {err}");
+            shell::error_box("GxOled", &format!("{}\n\n{err}", t("The profile editor could not be opened.", "Profil düzenleyici açılamadı.")));
             return;
         }
     }
@@ -902,7 +978,7 @@ fn editor_valid_text() -> Result<(String, GoAnimation), String> {
     if text.len() > crate::profiles::MAX_BYTES {
         return Err(t("Profile must be smaller than 64 KiB", "Profil 64 KiB'den küçük olmalı"));
     }
-    let kind = classic::valid_profile_text(&text)?;
+    let kind = profile_files::validate(&text)?;
     Ok((text, kind))
 }
 
@@ -920,21 +996,21 @@ fn editor_apply(reset: bool) {
     let typed = modern_window::editor_name().map(|n| crate::profiles::clean_name(&n)).unwrap_or_default();
     let name = if typed.is_empty() { old_name.clone() } else { typed };
     let content = if reset {
-        if builtin { classic::profile_default(animation).to_owned() } else { crate::profiles::NEW_PROFILE.to_owned() }
+        if builtin { profile_files::default_text(animation).to_owned() } else { crate::profiles::NEW_PROFILE.to_owned() }
     } else {
         match editor_valid_text() {
             Ok((text, _)) => text,
             Err(err) => return set_status(err, false),
         }
     };
-    let kind = match classic::valid_profile_text(&content) {
+    let kind = match profile_files::validate(&content) {
         Ok(k) => k,
         Err(err) => return set_status(err, false),
     };
     // Where it goes.
-    let as_copy = builtin && !reset && (name != old_name || kind != crate::profiles::kind_of(&serde_json::from_str(classic::profile_default(animation)).unwrap_or_default()));
+    let as_copy = builtin && !reset && (name != old_name || kind != crate::profiles::kind_of(&serde_json::from_str(profile_files::default_text(animation)).unwrap_or_default()));
     let (target, builtin) = if as_copy {
-        match classic::unique_profile_name() {
+        match profile_files::unique_name() {
             Some((_, path)) => (path, false),
             None => return set_status(t("Unable to allocate a custom profile filename", "Özel profil dosya adı ayrılamadı"), false),
         }
@@ -943,7 +1019,7 @@ fn editor_apply(reset: bool) {
     };
     let content = if builtin { content } else { crate::profiles::with_name(&content, &name) };
     // The name can make a profile near the size limit too long: check again what is written.
-    if let Err(err) = classic::valid_profile_text(&content) {
+    if let Err(err) = profile_files::validate(&content) {
         return set_status(err, false);
     }
     let written = if reset && builtin {
@@ -961,7 +1037,7 @@ fn editor_apply(reset: bool) {
     let run_as = if builtin { animation } else { kind };
     with_bridge(|b| b.editor = Some(EditorCtx { animation: run_as, target: target.clone(), builtin, name: name.clone() }));
     // The text stays as the user wrote it (only the name may have changed); Reset shows the formatted template.
-    modern_window::editor_set_text(&if reset { classic::pretty_json(&content) } else { content.clone() });
+    modern_window::editor_set_text(&if reset { profile_files::pretty_json(&content) } else { content.clone() });
     modern_window::editor_set_name(&name);
     modern_window::set_title(Kind::Editor, &format!("GxOled — {name}"));
     modern_window::with_ui(Kind::Editor, |ui| {
@@ -1002,7 +1078,7 @@ fn editor_import() {
         Ok(t) => t,
         Err(err) => return set_status(err.to_string(), false),
     };
-    match crate::profiles::sanitize_import(&text, &classic::stem_of(&path)) {
+    match crate::profiles::sanitize_import(&text, &profile_files::stem_of(&path)) {
         Ok((clean, notes)) => {
             if let Some(name) = crate::profiles::name_of(&clean) {
                 modern_window::editor_set_name(&name);
@@ -1024,7 +1100,7 @@ fn editor_export() {
     let name = modern_window::editor_name().map(|n| crate::profiles::clean_name(&n)).unwrap_or_default();
     let text = crate::profiles::with_name(&text, &name);
     let Some(dest) = modal(Kind::Editor, || save_json(&t("Export JSON", "JSON dışa aktar"))) else { return };
-    match std::fs::write(dest, classic::pretty_json(&text)) {
+    match std::fs::write(dest, profile_files::pretty_json(&text)) {
         Ok(()) => set_status(t("Exported.", "Dışa aktarıldı."), true),
         Err(err) => set_status(err.to_string(), false),
     }
@@ -1047,15 +1123,15 @@ mod tests {
 
     #[test]
     fn studio_ids_are_routed_to_the_studio_events_and_not_to_menu_events() {
-        // Every chip / toggle / button of the GIF Studio page is a studio action, none is a classic MenuEvent id.
+        // Every chip / toggle / button of the GIF Studio page is a studio action, none is a tray-menu MenuEvent id.
         for id in [
             ids::STUDIO_OPEN, ids::STUDIO_SAVE, ids::STUDIO_EXPORT, ids::STUDIO_RESET, ids::STUDIO_PREVIEW_TOGGLE, ids::STUDIO_FIT_CONTAIN, ids::STUDIO_FLIP_H,
             ids::STUDIO_BG_WHITE, ids::STUDIO_INVERT, ids::STUDIO_DITHER_BASE + 4, ids::STUDIO_LOOP, ids::STUDIO_ROTATE_BASE + 3,
         ] {
             assert!(ids::is_studio_action(id), "{id}");
-            assert!(menu_event_for(id).is_none(), "{id} must not be a classic menu event");
+            assert!(menu_event_for(id).is_none(), "{id} must not be a tray-menu event");
         }
-        // Sliders have their own event, the classic ids are not studio actions.
+        // Sliders have their own event, the tray-menu ids are not studio actions.
         assert!(!ids::is_studio_action(ids::STUDIO_SLIDER_BASE));
         for id in [ids::GIF_ADD, ids::GIF_TOGGLE, ids::BRIGHTNESS, ids::IDLE] {
             assert!(!ids::is_studio_action(id), "{id}");
@@ -1092,11 +1168,14 @@ mod tests {
             ids::EDITOR_IMPORT,
             ids::EDITOR_EXPORT,
             ids::EDITOR_FORMAT,
+            ids::AUDIO_OUTPUT_BASE,
+            ids::AUDIO_OUTPUT_BASE + ids::AUDIO_OUTPUT_MAX - 1,
         ];
         let mapped = [
             ids::MODE_TRAY, ids::MODE_WINDOW, ids::MODE_HYBRID, ids::STYLE_DIGITAL, ids::STYLE_DIGITAL_BOLD,
             ids::STYLE_ANALOG_ROUND, ids::STYLE_ANALOG_SQUARE, ids::STYLE_CASIO, ids::TIME_OFF, ids::TIME_24, ids::TIME_12,
-            ids::LANG_EN, ids::LANG_TR, ids::THEME_LIGHT, ids::THEME_DARK, ids::UI_MODERN, ids::UI_CLASSIC, ids::QUIT,
+            ids::LANG_EN, ids::LANG_TR, ids::QUIT, ids::BATTERY_OFF, ids::BATTERY_CHANGE, ids::BATTERY_LOW, ids::BATTERY_ALWAYS,
+            ids::AUDIO_SOURCE_AUTO, ids::AUDIO_SOURCE_MANUAL,
             ids::STARTUP, ids::GIF_ADD, ids::GIF_TOGGLE, ids::ANIM_STOP, ids::SHIFT_OFF, ids::SHIFT_LOW, ids::SHIFT_HIGH,
             ids::BURN_OFF, ids::BURN_WIDE, ids::BURN_NO_OVERLAP, ids::NOTIFY_OFF, ids::NOTIFY_NOTIFY, ids::NOTIFY_ALWAYS,
             ids::NOTIFY_CONNECTED, ids::NOTIFY_DISCONNECTED, ids::QUIT_SCREENSAVER, ids::QUIT_STOCK_UI, ids::IDLE, ids::MEDIA,
@@ -1116,6 +1195,70 @@ mod tests {
         }
     }
 
+    fn output(id: &str, name: &str, default: bool) -> OutputInfo {
+        OutputInfo { id: id.into(), name: name.into(), default }
+    }
+
+    #[test]
+    fn the_output_list_starts_with_the_default_and_keeps_a_missing_choice_visible() {
+        let outputs = vec![output("{a}", "Speakers", true), output("{b}", "SteelSeries Sonar - Media", false)];
+        let (rows, selected) = output_rows(&outputs, None, false);
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].label.as_str(), rows[0].hint.as_deref(), &rows[0].target), ("Windows default output", Some("Speakers"), &None));
+        assert_eq!(rows[1].hint.as_deref(), Some("default"));
+        assert_eq!(rows[2].target, Some(("{b}".to_owned(), "SteelSeries Sonar - Media".to_owned())));
+        assert_eq!(selected, 0, "no output chosen: the default output");
+        let chosen = ("{b}".to_owned(), Some("SteelSeries Sonar - Media".to_owned()));
+        assert_eq!(output_rows(&outputs, Some(&chosen), false).1, 2);
+        // Unplugged: the choice stays in the list, marked, and choosing it again keeps it.
+        let gone = ("{c}".to_owned(), Some("USB DAC".to_owned()));
+        let (rows, selected) = output_rows(&outputs, Some(&gone), true);
+        assert_eq!(selected, 3);
+        assert_eq!((rows[3].label.as_str(), rows[3].hint.as_deref()), ("USB DAC", Some("bağlı değil")));
+        assert_eq!(rows[3].target, Some(("{c}".to_owned(), "USB DAC".to_owned())));
+        assert_eq!(rows[0].label, "Windows varsayılan çıkışı");
+        // Never more rows than the window has ids for, and a chosen output far down the list stays in it.
+        let many: Vec<OutputInfo> = (0..40).map(|i| output(&format!("{{{i}}}"), &format!("Output {i}"), i == 0)).collect();
+        let far = ("{39}".to_owned(), Some("Output 39".to_owned()));
+        let (rows, selected) = output_rows(&many, Some(&far), false);
+        assert!(rows.len() <= ids::AUDIO_OUTPUT_MAX as usize);
+        assert_eq!(rows[selected].label, "Output 39");
+        let (rows, _) = output_rows(&[], None, false);
+        assert_eq!(rows.len(), 1, "without any output listed, the default output can still be chosen");
+    }
+
+    #[test]
+    fn the_audio_source_is_in_the_snapshot() {
+        let mut c = Config::default();
+        let s = snapshot(&c);
+        assert!(s.checked.contains(&ids::AUDIO_SOURCE_AUTO) && !s.checked.contains(&ids::AUDIO_SOURCE_MANUAL));
+        assert_eq!(s.audio_output, None);
+        c.audio_source = ConfigAudioSource::Manual;
+        c.audio_output_id = Some("{b}".into());
+        c.audio_output_name = Some("Sonar".into());
+        let s = snapshot(&c);
+        assert!(s.checked.contains(&ids::AUDIO_SOURCE_MANUAL));
+        assert_eq!(s.audio_output, Some(("{b}".to_owned(), Some("Sonar".to_owned()))));
+    }
+
+    #[test]
+    fn every_theme_tile_sets_its_own_theme() {
+        assert_eq!(ids::THEMES.len(), ThemeId::ALL.len());
+        for theme in ThemeId::ALL {
+            let config = config_theme_of(theme);
+            assert!(theme_of(config) == theme);
+            match menu_event_for(theme.id()) {
+                Some(MenuEvent::SetTheme(t)) => assert!(t == config, "{:?}", theme),
+                _ => panic!("the {:?} tile does not set a theme", theme),
+            }
+            let mut c = Config::default();
+            c.theme = config;
+            let checked = snapshot(&c).checked;
+            assert_eq!(ids::THEMES.iter().filter(|id| checked.contains(id)).count(), 1, "one theme tile is selected");
+            assert!(checked.contains(&theme.id()));
+        }
+    }
+
     #[test]
     fn volume_hold_choices_match_the_ui() {
         assert_eq!(gxoled_ui::pages::VOLUME_HOLD_MS, super::super::VOLUME_OSD_HOLD_CHOICES_MS);
@@ -1123,13 +1266,28 @@ mod tests {
     }
 
     #[test]
+    fn battery_times_match_the_ui_and_each_chip_sets_its_own() {
+        use super::super::battery::{BatteryOverlayMode, DEFAULT_SHOW_FOR_SECS, SHOW_FOR_CHOICES};
+        assert_eq!(gxoled_ui::pages::BATTERY_SECS, SHOW_FOR_CHOICES);
+        for (i, secs) in SHOW_FOR_CHOICES.iter().enumerate() {
+            let id = ids::BATTERY_SECS_BASE + i as u32;
+            assert!(matches!(menu_event_for(id), Some(MenuEvent::SetBatteryOverlaySecs(s)) if s == *secs), "{id}");
+            let mut c = Config::default();
+            c.battery_overlay_secs = *secs;
+            let checked = snapshot(&c).checked;
+            assert!(checked.contains(&id) && checked.contains(&ids::BATTERY_OFF), "off by default, the time stays marked");
+        }
+        assert!(menu_event_for(ids::BATTERY_SECS_BASE + SHOW_FOR_CHOICES.len() as u32).is_none());
+        let c = Config::default();
+        assert!(c.battery_overlay == BatteryOverlayMode::Off && c.battery_overlay_secs == DEFAULT_SHOW_FOR_SECS);
+    }
+
+    #[test]
     fn snapshot_reflects_config() {
         let mut c = Config::default();
-        c.ui_style = ConfigUiStyle::Classic;
         c.screen_brightness = Some(7);
         let s = snapshot(&c);
-        assert!(s.checked.contains(&ids::UI_CLASSIC));
-        assert!(!s.checked.contains(&ids::UI_MODERN));
+        assert!(s.checked.contains(&ids::THEME_DARK), "dark is the default theme");
         assert!(s.checked.contains(&(ids::VOLUME_HOLD_BASE + 3)), "2.5 s is the default");
         assert!(s.checked.contains(&ids::VISUALIZER), "the audio visualizer is on by default");
         assert!(!s.checked.contains(&ids::WIDGET_SCREEN_ON) && !s.checked.contains(&ids::WIDGET_WEBCAM_ON));

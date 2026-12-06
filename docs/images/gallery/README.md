@@ -11,10 +11,11 @@ It needs Rust (cargo), Go and Pillow, and writes:
 | File | What it is |
 | --- | --- |
 | `docs/images/gxoled-advanced-main.gif` | The tour of the settings window at the top of the README (900 px wide) |
-| `docs/images/gallery/01.png` … `09.png` | The settings window pages: General, Clock, Animations, GIF Studio, Media, Widgets, Display, About, and the Clock page in the light theme in Turkish |
+| `docs/images/gallery/01.png` … `09.png` | The settings window pages: General (with the theme gallery), Clock, Animations, GIF Studio, Media, Widgets, Display (scrolled to the battery indicator), About, and the Media page in the Arctic theme in Turkish, with the list of audio outputs |
 | `docs/images/oled/clock-*.png` | The 12 clock styles |
 | `docs/images/oled/anim-*.gif` | The 19 animations |
 | `docs/images/oled/monitor-*.png`, `calculator.png`, `volume.gif`, `media-*.png`, `gif-studio-sample.gif` | The widget, media and GIF Studio screens |
+| `docs/images/oled/battery-clock.png`, `battery-animation.gif` | The battery indicator over a clock and over an animation (v1.1.0) |
 | `docs/images/oled-slideshow.gif` | All OLED screens one after the other, with their names |
 
 How they are made:
@@ -30,8 +31,6 @@ How they are made:
 - The script only frames, scales and encodes them (Pillow): an OLED is shown twice its size (three times in the
   slideshow) in a dark bezel.
 
-Keep the files small — every visitor of the README loads them: the whole set is about 6.3 MB. A picture made by hand
+Keep the files small — every visitor of the README loads them: the whole set is about 6.5 MB. A picture made by hand
 can replace any of the files, but it is overwritten the next time the script runs.
 
-`docs/images/gxoled-advanced-main.png` is the classic-layout reference screenshot that the developer notes in the
-README refer to; the script does not touch it.

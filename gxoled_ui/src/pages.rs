@@ -7,12 +7,15 @@ use crate::{
     ids,
     model::{Lang, Page},
     scene::{HitKind, OverlayKind, Rect, Text},
-    theme::Tone,
+    theme::{ThemeId, Tone},
 };
 
 /// Choices offered for "volume screen time", in milliseconds (same table as the application).
 pub const VOLUME_HOLD_MS: [u32; 7] = [1000, 1500, 2000, 2500, 3000, 4000, 5000];
 pub const VOLUME_HOLD_DEFAULT_MS: u32 = 2500;
+
+/// How long a change shows the battery indicator, in seconds (same table as the application).
+pub const BATTERY_SECS: [u8; 4] = [2, 3, 4, 5];
 
 /// "2.5 s" / "2,5 sn"; with `with_default` the default choice gets a "(default)" suffix.
 pub fn volume_label(ms: u32, lang: Lang, with_default: bool) -> String {
@@ -223,46 +226,51 @@ fn general(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
         c.radio_row_selected_hint(Rect::new(l.lx + 24.0, ry, l.lw - 48.0, 44.0), id, label, hint, selected);
         ry += 58.0;
     }
-    let mut y = card.bottom() + GAP;
+    let y = card.bottom() + GAP;
 
     let two = l.two_cols();
     let (hw, col2) = if two { (l.half(), l.lx + l.half() + GAP) } else { (l.lw, l.lx) };
 
-    // Language + appearance
+    // Language (left) | When GxOled closes (right); Start with Windows under the language.
     let lang_card = Rect::new(l.lx, y, hw, 141.0);
     let by = c.card(lang_card, "globe", Tone::Indigo, "Language / Dil");
     let r1 = c.chip(l.lx + 24.0, by, 39.0, ids::LANG_EN, "English", None, 0.0);
     c.chip(r1.right() + 14.0, by, 39.0, ids::LANG_TR, "Türkçe", None, 0.0);
-    if !two {
-        y = lang_card.bottom() + GAP;
-    }
-    let app_card = Rect::new(col2, if two { y } else { y }, hw, 141.0);
-    let by = c.card(app_card, "sun", Tone::Violet, c.t("Appearance", "Görünüm"));
-    let r1 = c.chip(col2 + 24.0, by, 39.0, ids::THEME_LIGHT, c.t("Light", "Açık"), Some("sun"), 0.0);
-    c.chip(r1.right() + 14.0, by, 39.0, ids::THEME_DARK, c.t("Dark", "Koyu"), Some("moon"), 0.0);
-    y = app_card.bottom() + GAP;
 
-    // Start with Windows (+ interface style) | When GxOled closes
-    let start = Rect::new(l.lx, y, hw, 73.0);
-    c.toggle_card(start, ids::STARTUP, "power", Tone::Green, c.t("Start with Windows", "Windows ile başlat"), c.t("Launch on system startup", "Sistem açılışında başlat"));
-    let mut left_bottom = start.bottom();
-
-    let close_y = if two { y } else { start.bottom() + GAP };
+    let close_y = if two { y } else { lang_card.bottom() + GAP };
     let close = Rect::new(col2, close_y, hw, 79.0 + 33.0 + 8.5 + 33.0 + 20.0);
     let mut ry = c.card(close, "circle-x", Tone::Red, c.t("When GxOled Closes", "GxOled Kapanırken"));
     c.radio_row(Rect::new(col2 + 24.0, ry, hw - 48.0, 33.0), ids::QUIT_SCREENSAVER, c.t("Screensaver", "Ekran koruyucu"), None);
     ry += 41.5;
     c.radio_row(Rect::new(col2 + 24.0, ry, hw - 48.0, 33.0), ids::QUIT_STOCK_UI, c.t("SteelSeries stock UI", "SteelSeries varsayılanı"), None);
 
-    // Settings-window style (modern / classic) under the toggle card
-    let iy = if two { start.bottom() + GAP } else { close.bottom() + GAP };
-    let ix = l.lx;
-    let iface = Rect::new(ix, iy, hw, 141.0);
-    let by = c.card(iface, "app-window", Tone::Blue, c.t("Settings window", "Ayar penceresi"));
-    let r1 = c.chip(ix + 24.0, by, 39.0, ids::UI_MODERN, "Modern", None, 0.0);
-    c.chip(r1.right() + 14.0, by, 39.0, ids::UI_CLASSIC, c.t("Classic", "Klasik"), None, 0.0);
-    left_bottom = left_bottom.max(iface.bottom()).max(close.bottom());
-    left_bottom
+    let start_y = if two { lang_card.bottom() + GAP } else { close.bottom() + GAP };
+    let start = Rect::new(l.lx, start_y, hw, 73.0);
+    c.toggle_card(start, ids::STARTUP, "power", Tone::Green, c.t("Start with Windows", "Windows ile başlat"), c.t("Launch on system startup", "Sistem açılışında başlat"));
+
+    // Theme gallery (v1.1.0, in the place of the classic window's switch), full width.
+    themes(c, l, start.bottom().max(close.bottom()) + GAP)
+}
+
+/// The theme tiles of the General page; returns the bottom of the card.
+fn themes(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
+    let inner = l.lw - 48.0;
+    let gap = 14.0;
+    let cols = (((inner + gap) / (112.0 + gap)).floor() as usize).clamp(2, 4);
+    let tile_w = (inner - gap * (cols as f32 - 1.0)) / cols as f32;
+    let preview_h = (tile_w * 0.56).round();
+    let label_h = 32.0;
+    let rows = ThemeId::ALL.len().div_ceil(cols);
+    let card = Rect::new(l.lx, y, l.lw, 79.0 + rows as f32 * (preview_h + label_h) + (rows as f32 - 1.0) * gap + 18.0);
+    let by = c.card(card, "palette", Tone::Violet, c.t("Theme", "Tema"));
+    for (i, theme) in ThemeId::ALL.into_iter().enumerate() {
+        let (col, row) = (i % cols, i / cols);
+        let r = Rect::new(l.lx + 24.0 + col as f32 * (tile_w + gap), by + row as f32 * (preview_h + label_h + gap), tile_w, preview_h + label_h);
+        let (en, tr) = theme.names();
+        let name = c.t(en, tr);
+        c.theme_tile(r, preview_h, theme.id(), name, theme.palette());
+    }
+    card.bottom()
 }
 
 // ───────────────────────── Clock ─────────────────────────
@@ -572,7 +580,7 @@ fn draw_slider_track(c: &mut Ctx, id: u32, track: Rect, frac: f32, filled: bool)
     }
     let kx = track.x + track.w * frac;
     if c.hovered(id) || c.ix.pressed == Some(id) {
-        c.sc.raw(&format!(r##"<circle cx="{}" cy="{}" r="16" fill="#ff6b00" fill-opacity="0.2"/>"##, crate::scene::n(kx), crate::scene::n(track.cy())));
+        c.sc.raw(&format!(r##"<circle cx="{}" cy="{}" r="16" fill="{}" fill-opacity="0.2"/>"##, crate::scene::n(kx), crate::scene::n(track.cy()), p.accent));
     }
     c.sc.circle(kx, track.cy(), 10.5, "#ffffff");
     // On the light theme a white knob needs an outline to stand out from the card.
@@ -890,25 +898,41 @@ fn display(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     plan.draw(c, l.lx + 24.0, by, &notify);
     let y = card.bottom() + GAP;
 
-    // Battery indicator over every screen: chip grid, full width.
-    let battery: Vec<(u32, String, Option<String>)> = vec![
-        (ids::BATTERY_OFF, c.t("Off", "Kapalı").to_owned(), None),
-        (ids::BATTERY_CHANGE, c.t("On change", "Değişince").to_owned(), None),
-        (
-            ids::BATTERY_LOW,
-            c.t("When the headset is low", "Kulaklık pili azalınca").to_owned(),
-            None,
-        ),
-        (
-            ids::BATTERY_ALWAYS,
-            c.t("Always", "Her zaman").to_owned(),
-            Some(c.t("burn-in risk", "yanık izi riski").to_owned()),
-        ),
+    // Battery indicator over every screen: what it does, the modes (with their hints), and how long a change shows
+    // it (choosing a time chooses "On change" too).
+    let note = c.t(
+        "The headset's battery (top left) and the spare one in the base station (top right), drawn like the base \
+         station's own screen, over every clock, animation, GIF and widget.",
+        "Kulaklığın pili (sol üst) ve baz istasyonundaki yedek pil (sağ üst), baz istasyonunun kendi ekranındaki gibi; \
+         her saatin, animasyonun, GIF'in ve eklentinin üzerinde.",
+    );
+    let nh = c.paragraph_height(text_w, note, 13.5);
+    let tr = c.lang() == Lang::Tr;
+    let secs_label = |s: u8| format!("{s} {}", if tr { "sn" } else { "s" });
+    let secs: Vec<(u32, String, Option<String>)> =
+        BATTERY_SECS.iter().enumerate().map(|(i, s)| (ids::BATTERY_SECS_BASE + i as u32, secs_label(*s), None)).collect();
+    // "On change" names the time chosen below.
+    let chosen = secs.iter().find(|(id, _, _)| c.checked(*id)).map(|(_, label, _)| label.clone());
+    let modes = [
+        (ids::BATTERY_OFF, c.t("Off", "Kapalı"), Some(c.t("default", "varsayılan").to_owned())),
+        (ids::BATTERY_CHANGE, c.t("On change", "Değişince"), chosen),
+        (ids::BATTERY_LOW, c.t("When the headset is low", "Kulaklık pili azalınca"), Some(c.t("2 of 8 or less", "8'de 2 ve altı").to_owned())),
+        (ids::BATTERY_ALWAYS, c.t("Always", "Her zaman"), Some(c.t("high burn-in risk", "yüksek yanık izi riski").to_owned())),
     ];
-    let plan = GridPlan::new(c, text_w, &battery, 2);
-    let card = Rect::new(l.lx, y, l.lw, 79.0 + plan.height() + 24.0);
+    let plan = GridPlan::new(c, text_w, &secs, 4);
+    const ROW: f32 = 41.5;
+    const LABEL_H: f32 = 30.0;
+    let card = Rect::new(l.lx, y, l.lw, 79.0 + nh + 14.0 + modes.len() as f32 * ROW + LABEL_H + plan.height() + 24.0);
     let by = c.card(card, "zap", Tone::Green, c.t("Battery indicator", "Pil göstergesi"));
-    plan.draw(c, l.lx + 24.0, by, &battery);
+    let mut ry = c.paragraph(l.lx + 24.0, by - 6.0, text_w, note, 13.5, c.p.text_muted) + 14.0;
+    for (id, label, hint) in modes {
+        c.radio_row(Rect::new(l.lx + 24.0, ry, text_w, 33.0), id, label, hint.as_deref());
+        ry += ROW;
+    }
+    let caption = c.t("On change, shown for", "Değişince gösterim süresi");
+    let dim = c.p.text_dim;
+    c.sc.text_mid(l.lx + 24.0, ry + LABEL_H / 2.0 - 4.0, caption, &Text::new(13.5, 500, dim));
+    plan.draw(c, l.lx + 24.0, ry + LABEL_H, &secs);
     let y = card.bottom() + GAP;
 
     // Brightness
@@ -962,6 +986,47 @@ fn slider(c: &mut Ctx, r: Rect) {
 
 // ───────────────────────── Media ─────────────────────────
 
+/// Where the visualizer listens (v1.1.0): Automatic (the output that plays) or Manual, which lists the outputs of the
+/// PC (`UiModel::audio_outputs`). Returns the card's bottom.
+fn audio_source(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
+    let text_w = l.lw - 48.0;
+    let note = c.t(
+        "Automatic listens to the output that plays, also when SteelSeries Sonar, Voicemeeter or an app sends the sound \
+         to another output than the default one. Manual listens to the output you choose.",
+        "Otomatik, sesin çaldığı çıkışı dinler; SteelSeries Sonar, Voicemeeter ya da bir uygulama sesi varsayılan \
+         çıkıştan başka birine gönderse de. Manuel, seçtiğiniz çıkışı dinler.",
+    );
+    let nh = c.paragraph_height(text_w, note, 13.5);
+    let chips: Vec<(u32, String, Option<String>)> = vec![
+        (ids::AUDIO_SOURCE_AUTO, c.t("Automatic", "Otomatik").to_owned(), Some(c.t("default", "varsayılan").to_owned())),
+        (ids::AUDIO_SOURCE_MANUAL, c.t("Manual", "Manuel").to_owned(), None),
+    ];
+    let plan = GridPlan::new(c, text_w, &chips, 2);
+    let rows: Vec<(String, Option<String>)> = if c.checked(ids::AUDIO_SOURCE_MANUAL) {
+        c.m.audio_outputs.iter().take(ids::AUDIO_OUTPUT_MAX as usize).cloned().collect()
+    } else {
+        Vec::new()
+    };
+    const ROW: f32 = 41.5;
+    const LABEL_H: f32 = 30.0;
+    let list_h = if rows.is_empty() { 0.0 } else { 10.0 + LABEL_H + rows.len() as f32 * ROW - (ROW - 33.0) };
+    let card = Rect::new(l.lx, y, l.lw, 79.0 + nh + 14.0 + plan.height() + list_h + 24.0);
+    let by = c.card(card, "headphones", Tone::Orange, c.t("Audio source", "Ses kaynağı"));
+    let after = c.paragraph(l.lx + 24.0, by - 6.0, text_w, note, 13.5, c.p.text_muted);
+    plan.draw(c, l.lx + 24.0, after + 14.0, &chips);
+    if !rows.is_empty() {
+        let mut ry = after + 14.0 + plan.height() + 10.0;
+        let dim = c.p.text_dim;
+        c.sc.text_mid(l.lx + 24.0, ry + LABEL_H / 2.0 - 4.0, c.t("Output", "Çıkış"), &Text::new(13.5, 500, dim));
+        ry += LABEL_H;
+        for (i, (label, hint)) in rows.iter().enumerate() {
+            c.radio_row(Rect::new(l.lx + 24.0, ry, text_w, 33.0), ids::AUDIO_OUTPUT_BASE + i as u32, label, hint.as_deref());
+            ry += ROW;
+        }
+    }
+    card.bottom()
+}
+
 fn media(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let p = c.p;
     let t = Rect::new(l.lx, y, l.lw, 73.0);
@@ -975,6 +1040,7 @@ fn media(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
         c.t("Audio Visualizer", "Ses görselleştirici"),
         c.t("Spectrum of the sound while music plays", "Müzik çalarken sesin spektrumu"),
     );
+    let source_bottom = audio_source(c, l, v.bottom() + GAP);
     let st = |c: &Ctx, en: &str, tr: &str| c.t(en, tr).to_owned();
     let styles = [
         (ids::MEDIA_STYLE_BASE, st(c, "Classic text", "Klasik metin")),
@@ -982,7 +1048,7 @@ fn media(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
         (ids::MEDIA_STYLE_BASE + 2, "Centered Studio".to_owned()),
     ];
     let title = c.t("Media style", "Medya görünümü");
-    let gal = gallery(c, l, v.bottom() + GAP, "list-music", Tone::Green, title, &styles);
+    let gal = gallery(c, l, source_bottom + GAP, "list-music", Tone::Green, title, &styles);
     let y2 = gal.bottom() + GAP;
     let items = [
         c.t("While music plays, the media screen takes the place of the clock; the clock returns when it stops.", "Müzik çalarken medya ekranı saatin yerini alır; müzik durunca saat geri gelir."),
@@ -1271,13 +1337,19 @@ fn about_left(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     c.button(b1, ids::GITHUB, "GitHub · GxOled Advanced", ButtonKind::Secondary, Some("git-branch"));
     c.button(b2, ids::KOFI, "Ko-fi · Support GxOled", ButtonKind::Primary, Some("heart"));
 
-    // Credits: the projects GxOled was inspired by, the fonts / icons and the main libraries it uses, in small print.
+    // Credits: the projects GxOled was inspired by, the people who contributed code (v1.1.0), the fonts / icons and
+    // the main libraries it uses, in small print.
     let inspired: [(&str, &str, &str); 4] = [
         ("JerwuQu/ggoled", "the base station's protocol", "baz istasyonu protokolü"),
         ("pozitronik/steelclock-go", "animations and widgets", "animasyonlar ve eklentiler"),
         ("0z-zy/OLED_Customizer", "clock, media and monitor designs", "saat, medya ve izleyici tasarımları"),
         ("D4rkTT/GGIF-Studio", "GIF processing", "GIF işleme"),
     ];
+    let contributed: [(&str, &str, &str); 1] = [(
+        "fraustiz",
+        "AMD GPU temperature, batteries, Sonar audio, shut-down, HID queries",
+        "AMD GPU sıcaklığı, piller, Sonar sesi, kapanış, HID sorguları",
+    )];
     let fonts = "Inter · Pixel Operator · DejaVu Sans · Tiny5 · DSEG14 · Lucide";
     let libs = "SDL3 · hidapi · resvg · windows-rs · image · gopsutil · go-wca · go-dsp";
     let (size, line_h) = (13.5, 21.0);
@@ -1286,43 +1358,60 @@ fn about_left(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     let caption = Text::new(12.0, 600, p.text_muted).spaced(1.5);
     // A description that does not fit beside its name goes on its own line.
     let gap = 6.0;
-    let rows: Vec<(&str, String, bool)> = inspired
-        .iter()
-        .map(|(name, en, tr)| {
-            let desc = format!("— {}", c.t(en, tr));
-            let wide = c.eng.text_width(name, size, 600, 0.0) + gap + c.eng.text_width(&desc, size, 400, 0.0) > text_w;
-            (*name, desc, wide)
-        })
-        .collect();
-    let lines = rows.iter().map(|r| if r.2 { 2.0 } else { 1.0 }).sum::<f32>();
+    let rows_of = |c: &Ctx, list: &[(&'static str, &'static str, &'static str)]| -> Vec<(&'static str, String, bool)> {
+        list.iter()
+            .map(|(name, en, tr)| {
+                let desc = format!("— {}", c.t(en, tr));
+                let wide = c.eng.text_width(name, size, 600, 0.0) + gap + c.eng.text_width(&desc, size, 400, 0.0) > text_w;
+                (*name, desc, wide)
+            })
+            .collect()
+    };
+    let inspired_rows = rows_of(c, &inspired);
+    let contributor_rows = rows_of(c, &contributed);
+    let lines_of = |rows: &[(&str, String, bool)]| rows.iter().map(|r| if r.2 { 2.0 } else { 1.0 }).sum::<f32>();
     let fonts_h = c.paragraph_height(text_w, fonts, size);
     let libs_h = c.paragraph_height(text_w, libs, size);
     let y2 = card.bottom() + GAP;
-    // Caption, the lines, a gap, the second caption and the font list, the third caption and the libraries (see the
-    // drawing below).
+    // Each list is a caption (22) and its lines; the space between two blocks is 14 - line_h / 2 (see the drawing).
+    let between = 14.0 - line_h / 2.0;
     let card2 = Rect::new(
         l.lx,
         y2,
         l.lw,
-        79.0 + 2.0 + 22.0 + (lines - 1.0) * line_h + 24.5 + 10.0 + fonts_h + 14.0 + 10.0 + libs_h + 22.0,
+        79.0 + 2.0
+            + 22.0
+            + lines_of(&inspired_rows) * line_h
+            + between
+            + 22.0
+            + lines_of(&contributor_rows) * line_h
+            + between
+            + 10.0
+            + fonts_h
+            + 14.0
+            + 10.0
+            + libs_h
+            + 22.0,
     );
     let by = c.card(card2, "heart-handshake", Tone::Red, c.t("Credits", "Teşekkürler"));
     let x = l.lx + 24.0;
     let mut cy = by + 2.0;
-    c.sc.text_mid(x, cy, &c.lang().upper(c.t("Inspired by", "Esinlenilen projeler")), &caption);
-    cy += 22.0;
-    for (name, desc, wide) in &rows {
-        c.sc.text_mid(x, cy, name, &name_style);
-        if *wide {
+    for (title, rows) in [(c.t("Inspired by", "Esinlenilen projeler"), &inspired_rows), (c.t("Contributors", "Katkıda bulunanlar"), &contributor_rows)] {
+        c.sc.text_mid(x, cy, &c.lang().upper(title), &caption);
+        cy += 22.0;
+        for (name, desc, wide) in rows.iter() {
+            c.sc.text_mid(x, cy, name, &name_style);
+            if *wide {
+                cy += line_h;
+                let shown = c.fit(desc.trim_start_matches("— "), size, 400, text_w - 12.0);
+                c.sc.text_mid(x + 12.0, cy, &shown, &desc_style);
+            } else {
+                c.sc.text_mid(x + c.eng.text_width(name, size, 600, 0.0) + gap, cy, desc, &desc_style);
+            }
             cy += line_h;
-            let shown = c.fit(desc.trim_start_matches("— "), size, 400, text_w - 12.0);
-            c.sc.text_mid(x + 12.0, cy, &shown, &desc_style);
-        } else {
-            c.sc.text_mid(x + c.eng.text_width(name, size, 600, 0.0) + gap, cy, desc, &desc_style);
         }
-        cy += line_h;
+        cy += between;
     }
-    cy += 14.0 - line_h / 2.0;
     c.sc.text_mid(x, cy, &c.lang().upper(c.t("Fonts and icons", "Yazı tipleri ve simgeler")), &caption);
     let cy = c.paragraph(x, cy + 10.0, text_w, fonts, size, p.text_muted) + 14.0;
     c.sc.text_mid(x, cy, &c.lang().upper(c.t("Libraries", "Kütüphaneler")), &caption);

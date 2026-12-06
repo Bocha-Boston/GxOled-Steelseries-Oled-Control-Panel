@@ -1,4 +1,4 @@
-# Widgets, system monitor, calculator, volume and animation profiles (v0.7.0 – v0.9.0)
+# Widgets, system monitor, calculator, volume, battery indicator and animation profiles (v0.7.0 – v1.1.0)
 
 ## Where things are
 
@@ -10,7 +10,8 @@
 | **Screen Mirror** | Widgets | embedded Go helper, SteelClock `screen_mirror` | yes, until stopped |
 | **Webcam Mirror** | Widgets | GxOled (`gxoled_app/src/webcam.rs`), Media Foundation | yes, until stopped |
 | **Media styles** (v0.8.0) | Media | GxOled (`gxoled_draw/src/media.rs`) | while media plays |
-| **Audio Visualizer** | Media | embedded Go helper, SteelClock `audio_visualizer` | while media plays |
+| **Audio Visualizer** | Media | embedded Go helper, SteelClock `audio_visualizer` (output: *Audio source*, v1.1.0) | while media plays |
+| **Battery indicator** (v1.1.0) | Display | GxOled (`gxoled_draw/src/battery.rs`, `gxoled_app/src/battery.rs`) | no: drawn over every screen |
 | **Animations** | Animations | embedded Go helper (SteelClock widgets + GxOled effects) | yes, like every animation |
 
 One source shows at a time. A widget, an animation and a playing GIF exclude each other (starting one stops the
@@ -24,8 +25,9 @@ moving while the settings window is dragged or sized, a tray menu is open or a d
 OLED mirror keeps moving while it is dragged.
 
 The tray has most of the same choices: *Widgets* (Off / Clock, Screen Mirror, Webcam Mirror, System Monitor,
-Calculator, Volume), *Audio visualizer while media plays*, and the animations under *Animation → 128x64 animations*.
-The media styles, the monitor layouts and the custom profiles are chosen in the settings window.
+Calculator, Volume), *Audio visualizer while media plays*, *Battery indicator* and the animations under *Animation →
+128x64 animations*. The media styles, the visualizer's audio source, the monitor layouts and the custom profiles are
+chosen in the settings window.
 
 ## System Monitor (v0.8.0)
 
@@ -133,10 +135,19 @@ setting blocks desktop apps, the camera cannot be opened and GxOled says so and 
 ## Audio Visualizer
 
 SteelClock's widget with SteelClock's 128 × 64 profile: 32 bars, logarithmic frequency scale, smoothing,
-frequency compensation, dynamic scaling and peak hold, from a WASAPI loopback capture of the default output device.
-When that output stays silent for 1.5 seconds while another one plays (SteelSeries Sonar sends music to its *Media*
-output, not to the default *Gaming* one; Voicemeeter; an app sent to another output), the capture moves to the loudest
-output that plays. Any channel layout of the output is read (stereo, 5.1, 7.1: the front left and right are used).
+frequency compensation, dynamic scaling and peak hold, from a WASAPI loopback capture of an output device. Any channel
+layout of the output is read (stereo, 5.1, 7.1: the front left and right are used). Which output, *Media → Audio
+source* (v1.1.0):
+
+- **Automatic** (default; pull request #2 by fraustiz): the capture starts on the default output. When that output
+  stays silent for 1.5 seconds while another one plays (SteelSeries Sonar sends music to its *Media* output, not to the
+  default *Gaming* one; Voicemeeter; an app sent to another output), it moves to the loudest output that plays (Windows'
+  peak meters, read at most once a second and only while the captured output is silent).
+- **Manual**: a list of the PC's outputs — *Windows default output* first, then every active output by its Windows name
+  (listed again every 3 seconds while the Media page is on screen). The visualizer listens to the chosen one only and
+  never moves to another; while that output is not connected it captures the default one, and the list shows the choice
+  as *not connected*. A new choice restarts a running visualizer.
+
 It runs while the Windows media session reports *playing* (the trigger *Show media metadata* uses). With both switches
 on, a new track shows title and artist (in the chosen media style) for 5 seconds, then the visualizer. Sound that does
 not come from a media session (a game, a video call) shows no visualizer, because nothing reports "playing".
@@ -153,10 +164,14 @@ off or an empty charging slot shows nothing. One black pixel around each part ke
 parts touch the screen's edges, so the OLED shift does not move them (it would cut them off); they are hidden while
 the screen is idle.
 
-*Display → Battery indicator* (modern window) or the tray menu: **Off** (default), **On change** (5 seconds after a
-gauge step, a battery put in or taken out, the headset switched on, off or plugged in), **When the headset is low**
-(2 of 8 steps or fewer, on its battery), **Always** (lit pixels that never move: burn-in risk). The values come from
-the base station's state reply and battery events (`gxoled_lib`: headset steps, spare steps, headset state).
+*Display → Battery indicator* or the tray menu (pull request #5 by fraustiz; the times in v1.1.0): **Off** (default),
+**On change** for **2, 3, 4 or 5 seconds** (default 5) after a gauge step, a battery put in or taken out, the headset
+switched on, off or plugged in, **When the headset is low** (2 of 8 steps or fewer, on its battery), **Always** (high
+burn-in risk: lit pixels that never move). The first reports after GxOled starts or the base station comes back are the
+state, not a change; choosing *On change* or one of its times shows the indicator once. While the headset's part is up,
+the connection status icon (same corner) waits. The values come from the base station's state reply and battery events
+(`gxoled_lib`: headset steps, spare steps, headset state); on Windows the state reply arrives since v1.1.0 (pull
+request #4 by fraustiz sends the queries to the HID collection that answers).
 
 ## Animations (v0.9.0)
 
@@ -249,7 +264,11 @@ profiles: convert one to a GIF (LottieFiles offers that) and play it from **GIF 
   sığmayan sonuçlar `9.9999998E15` gibi yazılır (önceden baştaki rakamlar kesiliyordu), sonuçtan devam ederken tam
   değer kullanılır.
 - **Medya** sekmesi: 3 medya görünümü (Klasik, Modern Kart, Ortalanmış Stüdyo) ve ilerleme çubuğu. VLC 3 Windows'a
-  bilgi vermediği için ilerleme göstermez.
+  bilgi vermediği için ilerleme göstermez. v1.1.0: *Ses kaynağı* — **Otomatik** (varsayılan) sesin çaldığı çıkışı izler
+  (SteelSeries Sonar, Voicemeeter), **Manuel** bilgisayarın çıkışlarını listeler; görselleştirici yalnızca seçileni dinler.
+- **Pil göstergesi** (v1.1.0, *Ekran* sekmesi ve tepsi menüsü): kulaklık pili sol üstte, yedek pil sağ üstte, baz
+  istasyonunun kendi ekranındaki gibi, her ekranın üzerinde. Kapalı (varsayılan), Değişince (2, 3, 4 ya da 5 sn),
+  Kulaklık pili azalınca (8'de 2 ve altı), Her zaman (yüksek yanık izi riski).
 - **Animasyonlar**: 19 hazır animasyon — SteelClock'un 5 animasyonu, Ateş, Kar Yağışı, Pong, Seken Logo ve v0.9.0'da
   Havai Fişek, Yağmur, Akvaryum, Lav Lambası, Plazma, 3B Tel Kafes ile kendi kendine oynayan Yılan, Tuğla Kırma, Düşen
   Bloklar ve Labirent. Saatler Saat sayfasında (Segment), ses seviyesi Eklentiler'de. **+ Yeni** her zaman *New

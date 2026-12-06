@@ -20,6 +20,7 @@
 
 use gxoled_draw::{
     ClockStyle, TextRenderer,
+    battery::{Batteries, Headset},
     designs::Design,
     media::{self, MediaFrame, MediaKind, MediaStyle},
     monitor::{self, HwStats, MonitorStyle},
@@ -28,6 +29,7 @@ use gxoled_lib::Bitmap;
 use gxoled_ui::{
     Ui, ids,
     model::{Image, Lang, Page, StudioModel, UiModel},
+    theme::ThemeId,
     studio_bind,
 };
 use std::{fmt::Write as _, fs, io::Write as _, path::Path, path::PathBuf};
@@ -163,7 +165,7 @@ fn thumbnails(texter: &TextRenderer, turkish: bool) -> Vec<(u32, Vec<bool>)> {
 }
 
 /// What the application checks for a default settings file, with `clock` as the clock style.
-fn default_checked(clock: u32, lang: Lang, dark: bool) -> Vec<u32> {
+fn default_checked(clock: u32, lang: Lang, theme: ThemeId) -> Vec<u32> {
     let mut v = vec![
         ids::MODE_TRAY,
         clock,
@@ -172,11 +174,13 @@ fn default_checked(clock: u32, lang: Lang, dark: bool) -> Vec<u32> {
         ids::SHIFT_HIGH,
         ids::BURN_OFF,
         ids::NOTIFY_NOTIFY,
+        ids::BATTERY_OFF,
+        ids::BATTERY_SECS_BASE + 3, // 5 s
+        ids::AUDIO_SOURCE_AUTO,
         ids::QUIT_SCREENSAVER,
         ids::VOLUME_HOLD_BASE + 3, // 2.5 s
         if lang == Lang::Tr { ids::LANG_TR } else { ids::LANG_EN },
-        if dark { ids::THEME_DARK } else { ids::THEME_LIGHT },
-        ids::UI_MODERN,
+        theme.id(),
         ids::IDLE,
         ids::MEDIA,
         ids::VISUALIZER,
@@ -218,6 +222,18 @@ fn sample_studio() -> gxoled_studio::Studio {
 fn qr_image() -> Option<Image> {
     let img = image::load_from_memory(include_bytes!("../../gxoled_app/assets/donation-usdt-tron.png")).ok()?.to_rgba8();
     Some(Image { w: img.width(), h: img.height(), rgba: img.into_raw() })
+}
+
+/// `frame` with the battery indicator drawn over it, as the render thread draws it over every screen (v1.1.0).
+fn with_batteries(frame: &[bool], batteries: &Batteries) -> Vec<bool> {
+    let mut screen = Bitmap::new(128, 64, false);
+    for (i, lit) in frame.iter().enumerate() {
+        screen.data.set(i, *lit);
+    }
+    for (part, x, y) in gxoled_draw::battery::render(batteries, 128) {
+        screen.blit(&part, x, y, true);
+    }
+    bits(&screen)
 }
 
 /// Raw frames of the Go helper (1,024 bytes each, MSB first).
@@ -347,6 +363,19 @@ fn main() {
     }
     let gif_delay = plan.first().map_or(80, |s| s.delay_ms);
     out.oled("gif-studio-sample", &gif_frames, gif_delay);
+    // The battery indicator (v1.1.0): the headset (6 of 8) and the spare battery over a clock; the headset charging
+    // over its cable and a half-full spare over an animation.
+    let on_battery = Batteries { headset: Some(Headset::Battery(6)), spare: 8 };
+    let charging = Batteries { headset: Some(Headset::CableCharging), spare: 4 };
+    let indicator_clock: Vec<Vec<bool>> = (0..4).map(|s| with_batteries(&clock_at(&texter, ids::STYLE_DIGITAL, s, false), &on_battery)).collect();
+    out.oled("battery-clock", &indicator_clock, 1000);
+    let fireworks_raw = go_frames(go_dir.as_deref(), "fireworks");
+    let indicator_anim: Vec<Vec<bool>> = if fireworks_raw.is_empty() {
+        vec![with_batteries(&clock_at(&texter, ids::STYLE_ANALOG_ROUND, 0, false), &charging)]
+    } else {
+        fireworks_raw.iter().skip(40).take(60).map(|f| with_batteries(f, &charging)).collect()
+    };
+    out.oled("battery-animation", &indicator_anim, 33);
 
     // ── The settings window ──
     let mut ui = Ui::new();
@@ -355,8 +384,8 @@ fn main() {
     let base = |page: Page, clock: u32| UiModel {
         page,
         lang: Lang::En,
-        dark: true,
-        checked: default_checked(clock, Lang::En, true),
+        theme: ThemeId::Dark,
+        checked: default_checked(clock, Lang::En, ThemeId::Dark),
         profiles: ANIMATIONS.iter().map(|a| format!("{a} — Default")).collect(),
         connected: true,
         device_name: "SteelSeries Arctis Nova Pro Wireless".into(),
@@ -370,7 +399,8 @@ fn main() {
     let clock_frames: Vec<Vec<bool>> = (0..8).map(|s| clock_at(&texter, clock_id, s, false)).collect();
     let still = |frames: &Vec<Vec<bool>>| vec![frames[0].clone()];
 
-    let general = page_frames(&mut ui, base(Page::General, clock_id), 0.0, &clock_frames, None);
+    // Scrolled to the end, so the theme gallery (v1.1.0) is whole.
+    let general = page_frames(&mut ui, base(Page::General, clock_id), 10_000.0, &clock_frames, None);
     out.ui("general", &general, 1000);
     let clock = page_frames(&mut ui, base(Page::Clock, clock_id), 0.0, &clock_frames, None);
     out.ui("clock", &clock, 1000);
@@ -401,21 +431,31 @@ fn main() {
     let widgets_page = page_frames(&mut ui, widgets, 0.0, &monitor_oled, None);
     out.ui("widgets", &widgets_page, 1000);
 
-    let display = page_frames(&mut ui, base(Page::Display, clock_id), 0.0, &clock_frames, None);
+    // Scrolled to the end: the connection icon, the battery indicator, brightness and the volume screen time.
+    let display = page_frames(&mut ui, base(Page::Display, clock_id), 10_000.0, &clock_frames, None);
     out.ui("display", &display, 1000);
     let about = page_frames(&mut ui, base(Page::About, clock_id), 0.0, &still(&clock_frames), None);
     out.ui("about", &about, 1000);
 
-    // Light theme, in Turkish.
-    let mut light = base(Page::Clock, ids::STYLE_RIGHT_CAL);
-    light.lang = Lang::Tr;
-    light.dark = false;
-    light.checked = default_checked(ids::STYLE_RIGHT_CAL, Lang::Tr, false);
-    light.thumbs = thumbnails(&texter, true);
-    light.profiles = ANIMATIONS.iter().map(|a| format!("{a} — Hazır")).collect();
-    let light_frames: Vec<Vec<bool>> = (0..1).map(|s| clock_at(&texter, ids::STYLE_RIGHT_CAL, s, true)).collect();
-    let light_page = page_frames(&mut ui, light, 0.0, &light_frames, None);
-    out.ui("clock-light-tr", &light_page, 1000);
+    // One of the themes of v1.1.0, in Turkish: the Media page with the visualizer listening to an output chosen from
+    // the list (the names are what a PC with SteelSeries Sonar shows).
+    let mut themed = base(Page::Media, clock_id);
+    themed.lang = Lang::Tr;
+    themed.theme = ThemeId::Arctic;
+    themed.checked = default_checked(clock_id, Lang::Tr, ThemeId::Arctic);
+    themed.checked.retain(|id| *id != ids::AUDIO_SOURCE_AUTO);
+    themed.checked.extend([ids::AUDIO_SOURCE_MANUAL, ids::AUDIO_OUTPUT_BASE + 3]);
+    themed.thumbs = thumbnails(&texter, true);
+    themed.profiles = ANIMATIONS.iter().map(|a| format!("{a} — Hazır")).collect();
+    themed.audio_outputs = vec![
+        ("Windows varsayılan çıkışı".into(), Some("Hoparlörler (Realtek(R) Audio)".into())),
+        ("Hoparlörler (Realtek(R) Audio)".into(), Some("varsayılan".into())),
+        ("SteelSeries Sonar - Gaming (SteelSeries Sonar Virtual Audio Device)".into(), None),
+        ("SteelSeries Sonar - Media (SteelSeries Sonar Virtual Audio Device)".into(), None),
+        ("SteelSeries Sonar - Chat (SteelSeries Sonar Virtual Audio Device)".into(), None),
+    ];
+    let themed_page = page_frames(&mut ui, themed, 0.0, &media_oled, None);
+    out.ui("media-arctic-tr", &themed_page, 500);
 
     fs::write(dir.join("ui").join("manifest.tsv"), &out.ui_manifest).unwrap();
     fs::write(dir.join("oled").join("manifest.tsv"), &out.oled_manifest).unwrap();

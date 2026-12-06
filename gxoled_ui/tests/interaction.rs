@@ -5,6 +5,7 @@ use gxoled_ui::{
     ids,
     model::{Cursor, Image, Lang, Page, StudioModel, StudioSlider, UiEvent, UiModel, OLED_H, OLED_W},
     scene::{Hit, HitKind},
+    theme::ThemeId,
     Key, Ui,
 };
 
@@ -58,19 +59,21 @@ fn every_page_renders_in_every_variant() {
     for (w, h, dpi) in [(W, H, 1.0), (1240, 840, 1.0), (1000, 700, 1.0), (1860, 1260, 1.5), (2400, 1400, 2.0)] {
         let mut ui = Ui::new();
         ui.set_size(w, h, dpi);
+        // Every theme at the default size; the light and the dark one at every other size.
+        let themes: &[ThemeId] = if (w, h) == (W, H) { &ThemeId::ALL } else { &[ThemeId::Dark, ThemeId::Light] };
         for lang in [Lang::En, Lang::Tr] {
-            for dark in [true, false] {
+            for &theme in themes {
                 for page in Page::ALL {
                     let mut m = model(page);
                     m.lang = lang;
-                    m.dark = dark;
+                    m.theme = theme;
                     ui.model = m;
                     ui.invalidate();
                     let f = ui.frame().expect("frame");
                     assert_eq!((f.width, f.height), (w, h));
                     assert_eq!(f.rgba.len(), (w * h * 4) as usize);
                     // Opaque and not blank.
-                    assert!(f.rgba.chunks_exact(4).all(|p| p[3] == 255), "{page:?} {lang:?} dark={dark} has transparent pixels");
+                    assert!(f.rgba.chunks_exact(4).all(|p| p[3] == 255), "{page:?} {lang:?} {theme:?} has transparent pixels");
                     let first = &f.rgba[..4];
                     assert!(f.rgba.chunks_exact(4).any(|p| p != first), "{page:?} rendered flat");
                 }
@@ -515,11 +518,11 @@ fn editor_renders_in_both_languages_and_themes_with_long_status() {
     let mut ui = Ui::new();
     ui.set_size(930, 680, 1.0);
     for lang in [Lang::En, Lang::Tr] {
-        for dark in [true, false] {
+        for theme in ThemeId::ALL {
             ui.model = UiModel {
                 surface: gxoled_ui::model::Surface::Editor,
                 lang,
-                dark,
+                theme,
                 editor_title: "a-very-long-profile-name-that-needs-to-be-shortened-with-an-ellipsis-because-it-is-long.json".into(),
                 editor_status: "Invalid JSON: ".to_owned() + &"x".repeat(400),
                 editor_status_ok: false,
@@ -534,7 +537,7 @@ fn editor_renders_in_both_languages_and_themes_with_long_status() {
 
 // ───────────────────────── GIF Studio ─────────────────────────
 
-fn studio_model(lang: Lang, dark: bool) -> UiModel {
+fn studio_model(lang: Lang, theme: ThemeId) -> UiModel {
     // (min, max, value) in the order of `gxoled_studio::Param::ALL`.
     let spec: [(i32, i32, i32); ids::STUDIO_SLIDER_COUNT] =
         [(20, 300, 100), (-64, 64, 0), (-64, 64, 0), (-100, 100, 0), (-100, 100, 0), (10, 300, 100), (0, 255, 128), (10, 500, 100), (10, 200, 30), (0, 23, 0), (0, 23, 23)];
@@ -557,7 +560,7 @@ fn studio_model(lang: Lang, dark: bool) -> UiModel {
     };
     UiModel {
         lang,
-        dark,
+        theme,
         studio,
         checked: vec![ids::STUDIO_FIT_CONTAIN, ids::STUDIO_ROTATE_BASE, ids::STUDIO_BG_BLACK, ids::STUDIO_DITHER_BASE, ids::STUDIO_LOOP],
         ..model(Page::GifStudio)
@@ -567,7 +570,7 @@ fn studio_model(lang: Lang, dark: bool) -> UiModel {
 fn studio_ui(w: u32, h: u32, dpi: f32) -> Ui {
     let mut ui = Ui::new();
     ui.set_size(w, h, dpi);
-    ui.model = studio_model(Lang::En, true);
+    ui.model = studio_model(Lang::En, ThemeId::Dark);
     ui.invalidate();
     ui.frame().expect("frame");
     ui
@@ -615,10 +618,10 @@ fn studio_ids_are_unique_and_do_not_collide_with_other_pages() {
 fn studio_page_renders_everywhere_and_stays_inside_the_window() {
     for (w, h, dpi) in [(W, H, 1.0), (1015, 682, 1.0), (800, 538, 1.0), (1860, 1260, 1.5)] {
         for lang in [Lang::En, Lang::Tr] {
-            for dark in [true, false] {
+            for theme in [ThemeId::Dark, ThemeId::Sand] {
                 let mut ui = Ui::new();
                 ui.set_size(w, h, dpi);
-                ui.model = studio_model(lang, dark);
+                ui.model = studio_model(lang, theme);
                 ui.invalidate();
                 assert!(ui.frame().is_some());
                 let design_w = w as f32 / Ui::scale_for(w, dpi);
@@ -718,7 +721,7 @@ fn studio_preview_button_reports_the_action_and_names_what_it_will_do() {
             for playing in [true, false] {
                 let mut ui = Ui::new();
                 ui.set_size(w, h, 1.0);
-                ui.model = studio_model(lang, true);
+                ui.model = studio_model(lang, ThemeId::Dark);
                 ui.model.studio.playing = playing;
                 ui.invalidate();
                 ui.frame().expect("frame");

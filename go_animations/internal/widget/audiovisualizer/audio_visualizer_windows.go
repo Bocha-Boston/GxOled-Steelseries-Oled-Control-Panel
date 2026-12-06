@@ -362,8 +362,8 @@ func (w *Widget) Update() error {
 	w.errorCount = 0
 
 	// GxOled: the default output can stay silent while the sound plays on another one (SteelSeries Sonar,
-	// Voicemeeter, an app sent to another output): follow the output that plays.
-	if w.follow.observe(isSilent(leftSamples, rightSamples), time.Now()) {
+	// Voicemeeter, an app sent to another output): follow the output that plays, unless one was chosen.
+	if followsSound() && w.follow.observe(isSilent(leftSamples, rightSamples), time.Now()) {
 		w.audioCapture.followSound()
 	}
 
@@ -1028,8 +1028,8 @@ func (ac *AudioCaptureWCA) initialize() error {
 	}
 	ac.mmde = mmde
 
-	// Get default audio endpoint (render for loopback)
-	mmd, err := wcautil.GetDefaultRenderDevice(mmde)
+	// GxOled: the output that was chosen (--audio-output), otherwise the default one (render for loopback).
+	mmd, err := captureDevice(mmde)
 	if err != nil {
 		ac.cleanup()
 		return err
@@ -1039,6 +1039,19 @@ func (ac *AudioCaptureWCA) initialize() error {
 		return err
 	}
 	return nil
+}
+
+// captureDevice is the output the capture starts on (GxOled, v1.1.0, output.go): the chosen one while it is
+// connected, otherwise the default output of Windows.
+func captureDevice(mmde *wca.IMMDeviceEnumerator) (*wca.IMMDevice, error) {
+	if id := chosenDevice(); id != "" {
+		mmd, err := wcautil.FindRenderDevice(mmde, id)
+		if err == nil {
+			return mmd, nil
+		}
+		log.Printf("[AUDIO-VIS] %v: capturing the default output", err)
+	}
+	return wcautil.GetDefaultRenderDevice(mmde)
 }
 
 // open starts the loopback capture of mmd, which it takes over (GxOled: split from initialize so the capture can

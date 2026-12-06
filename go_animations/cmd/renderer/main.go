@@ -31,7 +31,7 @@ import (
 	"github.com/pozitronik/steelclock-go/internal/widget"
 
 	// Widget packages register their types in init.
-	_ "github.com/pozitronik/steelclock-go/internal/widget/audiovisualizer"
+	"github.com/pozitronik/steelclock-go/internal/widget/audiovisualizer"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/battery"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/clock"
 	_ "github.com/pozitronik/steelclock-go/internal/widget/cpu"
@@ -589,7 +589,10 @@ func main() {
 	frames := flag.Int("frames", 0, "number of frames (0 = run until stopped)")
 	custom := flag.String("profile-file", "", "user-customized profile JSON")
 	fromStdin := flag.Bool("profile-stdin", false, "read the profile JSON from standard input")
+	audioOutput := flag.String("audio-output", audiovisualizer.OutputAuto,
+		"the output the visualizer listens to: auto (the one that plays), default (Windows' default output) or an endpoint ID")
 	flag.Parse()
+	audiovisualizer.SetOutput(*audioOutput)
 	src := source{file: *custom}
 	if *fromStdin {
 		if *custom != "" {

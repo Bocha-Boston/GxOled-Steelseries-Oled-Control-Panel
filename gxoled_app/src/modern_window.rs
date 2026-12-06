@@ -28,7 +28,7 @@ use std::{
 use gxoled_ui::{
     Key, Ui,
     model::{Cursor, Surface, UiEvent},
-    theme,
+    theme::ThemeId,
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -76,8 +76,6 @@ impl Kind {
 pub struct Hooks {
     /// A control was activated (never `Close` / `PageChanged`; those are handled here).
     pub on_event: fn(Kind, UiEvent),
-    /// The window painted its first complete frame (used to clear the start-up crash marker).
-    pub on_first_paint: fn(Kind),
     /// Called about 25 times a second while the window is being moved or sized: Windows runs its own message loop
     /// then, and the application's loop waits until the mouse button is released.
     pub on_modal_tick: fn(Kind),
@@ -94,7 +92,8 @@ pub fn install(hooks: Hooks) {
     let _ = HOOKS.set(hooks);
 }
 
-/// True once a panic was caught inside a window procedure; the application then falls back to the classic UI.
+/// True once a panic was caught inside a window procedure; the windows are then not used again in this session
+/// (`settings_ui` tells the user once, the tray menu keeps working).
 pub fn failed() -> bool {
     FAILED.load(Ordering::Relaxed)
 }
@@ -130,13 +129,12 @@ struct Win {
     kind: Kind,
     hwnd: HWND,
     ui: Ui,
-    dark: bool,
+    theme: ThemeId,
     dpi: u32,
     bgra: Vec<u8>,
     frame_w: i32,
     frame_h: i32,
     tracking: bool,
-    painted_once: bool,
     // Editor only.
     edit: HWND,
     /// The profile's name (v0.8.0).
@@ -216,8 +214,9 @@ fn dpi_of(hwnd: HWND) -> u32 {
     }
 }
 
-/// Makes the calling thread per-monitor-v2 DPI aware while it exists. The classic window was created under
-/// whatever awareness the process has; the thread must not stay switched, or its coordinates would be scaled.
+/// Makes the calling thread per-monitor-v2 DPI aware while it exists. The other windows of the thread (the tray's,
+/// message boxes, file dialogs) keep the awareness of the process; the thread must not stay switched, or their
+/// coordinates would be scaled.
 struct DpiScope(isize);
 
 impl DpiScope {
@@ -519,21 +518,11 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
-            let first = with_win(hwnd, |w| {
+            with_win(hwnd, |w| {
                 w.ensure_frame();
                 w.blit(hdc);
-                let first = !w.painted_once && !w.bgra.is_empty();
-                if first {
-                    w.painted_once = true;
-                }
-                (first, w.kind)
             });
             EndPaint(hwnd, &ps);
-            if let Some((true, kind)) = first {
-                if let Some(h) = HOOKS.get() {
-                    (h.on_first_paint)(kind);
-                }
-            }
             return 0;
         }
         WM_SETCURSOR => {
@@ -651,10 +640,10 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             return 0;
         }
         WM_CTLCOLOREDIT => {
-            let colors = with_win(hwnd, |w| (w.dark, w.edit_brush));
-            if let Some((dark, brush)) = colors {
+            let colors = with_win(hwnd, |w| (w.theme, w.edit_brush));
+            if let Some((theme, brush)) = colors {
                 if !brush.is_null() {
-                    let p = theme::palette(dark);
+                    let p = theme.palette();
                     SetTextColor(wp as HDC, colorref(p.text));
                     SetBkColor(wp as HDC, colorref(p.card));
                     return brush as LRESULT;
@@ -743,27 +732,26 @@ fn work_area_at_cursor() -> RECT {
 }
 
 /// Create the (hidden) window of `kind`. `ui` must already carry its model.
-pub fn create(kind: Kind, title: &str, dark: bool, mut ui: Ui) -> Result<(), String> {
+pub fn create(kind: Kind, title: &str, theme: ThemeId, mut ui: Ui) -> Result<(), String> {
     if hwnd_of(kind).is_some() {
         return Ok(());
     }
     register_class()?;
     let _dpi_scope = DpiScope::enter();
     ui.model.surface = kind.surface();
-    ui.model.dark = dark;
+    ui.model.theme = theme;
     ui.invalidate();
     let work = work_area_at_cursor();
     let win = Box::new(RefCell::new(Win {
         kind,
         hwnd: null_mut(),
         ui,
-        dark,
+        theme,
         dpi: 96,
         bgra: Vec::new(),
         frame_w: 0,
         frame_h: 0,
         tracking: false,
-        painted_once: false,
         edit: null_mut(),
         name_edit: null_mut(),
         edit_font: null_mut(),
@@ -788,7 +776,7 @@ pub fn create(kind: Kind, title: &str, dark: bool, mut ui: Ui) -> Result<(), Str
     with_win(hwnd, |w| w.dpi = dpi);
 
     if kind == Kind::Editor {
-        create_edit(hwnd, dpi, dark);
+        create_edit(hwnd, dpi, theme);
     }
 
     // Final size: the preferred client area, shrunk to fit the monitor, centred in its work area.
@@ -817,11 +805,11 @@ pub fn create(kind: Kind, title: &str, dark: bool, mut ui: Ui) -> Result<(), Str
         }
         place_name_edit(hwnd);
     }
-    apply_theme(kind, dark);
+    apply_theme(kind, theme);
     Ok(())
 }
 
-fn create_edit(parent: HWND, dpi: u32, dark: bool) {
+fn create_edit(parent: HWND, dpi: u32, theme: ThemeId) {
     unsafe {
         let inst = GetModuleHandleW(null());
         let style = WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL;
@@ -837,7 +825,7 @@ fn create_edit(parent: HWND, dpi: u32, dark: bool) {
         if prev != 0 {
             EDIT_PREV.store(prev, Ordering::Release);
         }
-        let brush = CreateSolidBrush(colorref(theme::palette(dark).card));
+        let brush = CreateSolidBrush(colorref(theme.palette().card));
         // The profile's name: one line, at most 64 characters (`profiles::clean_name`).
         let name_style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL;
         let name = CreateWindowExW(0, wide("EDIT").as_ptr(), wide("").as_ptr(), name_style, 0, 0, 100, 24, parent, NAME_ID as HMENU, inst, null());
@@ -893,12 +881,6 @@ pub fn show(kind: Kind) {
     }
 }
 
-pub fn hide(kind: Kind) {
-    if let Some(hwnd) = hwnd_of(kind) {
-        unsafe { ShowWindow(hwnd, SW_HIDE) };
-    }
-}
-
 pub fn set_title(kind: Kind, title: &str) {
     if let Some(hwnd) = hwnd_of(kind) {
         unsafe { SetWindowTextW(hwnd, wide(title).as_ptr()) };
@@ -939,11 +921,11 @@ pub fn present_oled(kind: Kind) {
 }
 
 /// DWM caption colours (Windows 11), dark/light frame, and the editor's native control theme.
-pub fn apply_theme(kind: Kind, dark: bool) {
+pub fn apply_theme(kind: Kind, theme: ThemeId) {
     let Some(hwnd) = hwnd_of(kind) else { return };
-    let p = theme::palette(dark);
+    let p = theme.palette();
     unsafe {
-        let flag: i32 = dark as i32;
+        let flag: i32 = p.dark as i32;
         DwmSetWindowAttribute(hwnd, 20, &flag as *const i32 as *const c_void, 4); // DWMWA_USE_IMMERSIVE_DARK_MODE
         let caption = colorref(p.shell);
         let text = colorref(p.text);
@@ -953,7 +935,7 @@ pub fn apply_theme(kind: Kind, dark: bool) {
         DwmSetWindowAttribute(hwnd, 34, &border as *const u32 as *const c_void, 4); // DWMWA_BORDER_COLOR
     }
     if let Some((edit, name, old_brush)) = with_win(hwnd, |w| {
-        w.dark = dark;
+        w.theme = theme;
         let old = w.edit_brush;
         if !w.edit.is_null() {
             w.edit_brush = unsafe { CreateSolidBrush(colorref(p.card)) };
@@ -962,7 +944,7 @@ pub fn apply_theme(kind: Kind, dark: bool) {
     }) {
         if !edit.is_null() {
             unsafe {
-                let class = if dark { wide("DarkMode_Explorer") } else { wide("Explorer") };
+                let class = if p.dark { wide("DarkMode_Explorer") } else { wide("Explorer") };
                 SetWindowTheme(edit, class.as_ptr(), null());
                 InvalidateRect(edit, null(), 1);
                 if !name.is_null() {

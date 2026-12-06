@@ -3,8 +3,11 @@
 mod battery;
 mod os;
 #[cfg(target_os = "windows")]
-mod settings_window;
-// Modern settings windows (v0.5.3), GIF Studio editor (v0.6.0). `settings_window` (classic) stays available and is the automatic fallback.
+mod shell;
+#[cfg(target_os = "windows")]
+mod profile_files;
+// The settings window and profile editor (v0.5.3; the only ones since v1.1.0 removed the classic window), GIF Studio
+// editor (v0.6.0).
 #[cfg(target_os = "windows")]
 mod modern_window;
 #[cfg(target_os = "windows")]
@@ -107,8 +110,8 @@ enum ConfigClockStyle {
     Segment,
 }
 impl ConfigClockStyle {
-    /// Every style, in the order of the clock gallery (left to right), the tray menu and the classic window
-    /// (`ids::CLOCK_STYLES` has the same order).
+    /// Every style, in the order of the clock gallery (left to right) and the tray menu (`ids::CLOCK_STYLES` has
+    /// the same order).
     const ALL: [ConfigClockStyle; 12] = [
         Self::DigitalOriginal,
         Self::DigitalBold,
@@ -123,28 +126,6 @@ impl ConfigClockStyle {
         Self::SplitTech,
         Self::RightCalendar,
     ];
-    /// The control id of the style's radio button in the classic window (fixed, whatever the order).
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    fn classic_id(self) -> u32 {
-        match self {
-            Self::DigitalOriginal => 310,
-            Self::DigitalBold => 311,
-            Self::AnalogRound => 312,
-            Self::AnalogSquare => 313,
-            Self::CasioF91W => 314,
-            Self::CleanDigital => 340,
-            Self::BigBold => 341,
-            Self::SplitTech => 342,
-            Self::RightCalendar => 343,
-            Self::ModernAnalog => 344,
-            Self::ModernSquare => 345,
-            Self::Segment => 346,
-        }
-    }
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    fn from_classic_id(id: u32) -> Option<ConfigClockStyle> {
-        Self::ALL.into_iter().find(|s| s.classic_id() == id)
-    }
     fn design(self) -> Option<gxoled_draw::designs::Design> {
         use gxoled_draw::designs::Design;
         Some(match self {
@@ -240,10 +221,21 @@ impl ConfigMediaStyle {
 enum ConfigLanguage { #[default] English, Turkish }
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
-enum ConfigTheme { Light, #[default] Dark }
+enum ConfigTheme { Light, #[default] Dark, Black, Arctic, Crimson, Violet, Sand }
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
 enum MediaMode { ClockAndMedia, #[default] MediaOnly }
+
+/// Where the audio visualizer listens (Media page, v1.1.0).
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+enum ConfigAudioSource {
+    /// The output that plays: the helper starts on the default output and follows the sound to another one (pull
+    /// request #2 by fraustiz).
+    #[default]
+    Automatic,
+    /// The output the user chose (`audio_output_id`; none: the default output of Windows), never another one.
+    Manual,
+}
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
 enum ConfigUiMode {
@@ -251,16 +243,6 @@ enum ConfigUiMode {
     Tray,
     Window,
     Hybrid,
-}
-
-/// Which settings window the tray / settings button opens. Both always exist in the binary; only this setting
-/// (and the automatic fallbacks in `settings_ui`) decides, so switching is one click either way.
-#[cfg(target_os = "windows")]
-#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
-enum ConfigUiStyle {
-    #[default]
-    Modern,
-    Classic,
 }
 
 /// Version shown in labels and window captions.
@@ -435,9 +417,8 @@ struct Config {
     time_mode: ConfigTimeMode,
     clock_style: ConfigClockStyle,
     ui_mode: ConfigUiMode,
-    // Modern or classic settings window (config files of older versions simply lack this key).
-    #[cfg(target_os = "windows")]
-    ui_style: ConfigUiStyle,
+    // (`ui_style`, Modern / Classic settings window, was removed in v1.1.0 with the classic window; an old key is
+    // ignored.)
     language: ConfigLanguage,
     theme: ConfigTheme,
     #[serde(deserialize_with = "lenient_animation")]
@@ -451,8 +432,10 @@ struct Config {
     idle_timeout: bool,
     oled_shift: ConfigShiftMode,
     status_notify: StatusNotifyMode,
-    // The battery indicator over every screen (`battery.rs`).
+    // The battery indicator over every screen (`battery.rs`), and how long a change shows it in `OnChange` (seconds;
+    // one of `battery::SHOW_FOR_CHOICES`).
     battery_overlay: battery::BatteryOverlayMode,
+    battery_overlay_secs: u8,
     quit_mode: ConfigQuitMode,
     // `clock_shift` is kept for compatibility with existing config files.
     // When true without `clock_shift_no_overlap`, it selects the wider movement mode.
@@ -472,6 +455,11 @@ struct Config {
     volume_osd_hold_ms: u32,
     // v0.7.0: spectrum of the sound that plays, shown while media plays (Media page).
     audio_visualizer: bool,
+    // v1.1.0: where the visualizer listens; for `Manual` the chosen output's endpoint ID (`None`: the default output
+    // of Windows) and the name it had when it was chosen (shown while it is not connected).
+    audio_source: ConfigAudioSource,
+    audio_output_id: Option<String>,
+    audio_output_name: Option<String>,
     // v0.7.0: the widget that owns the OLED (Widgets page); `None` = none runs.
     widget: Option<widgets::WidgetKind>,
     screen_mirror: widgets::ScreenMirrorSettings,
@@ -489,8 +477,6 @@ impl Default for Config {
             time_mode: ConfigTimeMode::default(),
             clock_style: ConfigClockStyle::default(),
             ui_mode: ConfigUiMode::default(),
-            #[cfg(target_os = "windows")]
-            ui_style: ConfigUiStyle::default(),
             language: ConfigLanguage::default(),
             theme: ConfigTheme::default(),
             go_animation: None,
@@ -502,6 +488,7 @@ impl Default for Config {
             oled_shift: ConfigShiftMode::default(),
             status_notify: StatusNotifyMode::default(),
             battery_overlay: battery::BatteryOverlayMode::default(),
+            battery_overlay_secs: battery::DEFAULT_SHOW_FOR_SECS,
             quit_mode: ConfigQuitMode::default(),
             clock_shift: false,
             clock_shift_no_overlap: false,
@@ -513,6 +500,9 @@ impl Default for Config {
             animation_settings: gxoled_studio::Settings::default(),
             volume_osd_hold_ms: DEFAULT_VOLUME_OSD_HOLD_MS,
             audio_visualizer: true,
+            audio_source: ConfigAudioSource::default(),
+            audio_output_id: None,
+            audio_output_name: None,
             widget: None,
             screen_mirror: widgets::ScreenMirrorSettings::default(),
             webcam_mirror: widgets::WebcamSettings::default(),
@@ -554,6 +544,11 @@ impl Config {
             conf.screen_brightness = None;
         }
         conf.volume_osd_hold_ms = normalize_volume_osd_hold_ms(conf.volume_osd_hold_ms);
+        conf.battery_overlay_secs = battery::normalize_show_for(conf.battery_overlay_secs);
+        // An endpoint ID or a name that cannot be one (a hand-edited file) is dropped: the ID goes to the helper.
+        let plausible = |text: &String, max: usize| !text.is_empty() && text.len() <= max && !text.chars().any(char::is_control);
+        conf.audio_output_id = conf.audio_output_id.filter(|id| plausible(id, 512));
+        conf.audio_output_name = conf.audio_output_name.filter(|name| plausible(name, 256) && conf.audio_output_id.is_some());
         conf.animation_settings = conf.animation_settings.clamped();
         conf.screen_mirror = conf.screen_mirror.clamped();
         conf.webcam_mirror = conf.webcam_mirror.clamped();
@@ -668,8 +663,8 @@ fn change_startup(config: &mut Config, wanted: bool, check: *mut sdl::SDL_TrayEn
         }
     }
     unsafe { sdl::SDL_SetTrayEntryChecked(check, config.startup) };
-    // The classic window's checkbox flips on its own when clicked: set it to the real state in every case.
-    settings_ui::resync(config);
+    // The switch of the settings window shows the real state in every case (also when the change failed).
+    settings_ui::sync(config);
 }
 
 /// Read the startup state again (it can change outside GxOled, in Task Manager). `true` if it changed.
@@ -1286,11 +1281,21 @@ fn minute_random_index(minute_key: i64, length: usize) -> usize {
 }
 
 /// The headset status icon mode that really applies. The icon is a small picture in the top-left corner: the
-/// full-screen Casio clock has no room for it, and a GIF or a Go animation owns the whole screen. Every place that
-/// shows or removes the icon asks this, so the tray menu, the settings window and the per-second pass agree.
-fn effective_status_notify(mode: StatusNotifyMode, style: ConfigClockStyle, animation_active: bool) -> StatusNotifyMode {
+/// full-screen Casio clock has no room for it, and a GIF or a Go animation owns the whole screen. The battery
+/// indicator draws the headset's battery in that corner: while it does (`battery_corner`), the icon waits. Every place
+/// that shows or removes the icon asks this, so the tray menu, the settings window and the per-second pass agree.
+fn effective_status_notify(mode: StatusNotifyMode, style: ConfigClockStyle, animation_active: bool, battery_corner: bool) -> StatusNotifyMode {
     // The v0.8.0 designs use the full width (calendar cards, dials, rules): no room for the icon either.
-    if style == ConfigClockStyle::CasioF91W || style.design().is_some() || animation_active { StatusNotifyMode::Off } else { mode }
+    if style == ConfigClockStyle::CasioF91W || style.design().is_some() || animation_active || battery_corner {
+        StatusNotifyMode::Off
+    } else {
+        mode
+    }
+}
+
+/// The battery indicator covers the status icon's corner (it shows the headset, top left).
+fn battery_corner(shown: Option<gxoled_draw::battery::Batteries>) -> bool {
+    shown.is_some_and(|b| b.headset.is_some())
 }
 
 fn clock_obstacles(
@@ -1519,6 +1524,8 @@ enum MenuEvent {
     ToggleCheck,
     SetTimeMode(ConfigTimeMode),
     SetClockStyle(ConfigClockStyle),
+    // Sent by the tray's animation menu and the settings window, which Linux does not have.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     SetGoAnimation(Option<GoAnimation>),
     #[cfg(target_os = "windows")]
     SetGoProfile(GoAnimation, Option<String>),
@@ -1526,8 +1533,6 @@ enum MenuEvent {
     OpenSettings,
     #[cfg(target_os = "windows")]
     SetUiMode(ConfigUiMode),
-    #[cfg(target_os = "windows")]
-    SetUiStyle(ConfigUiStyle),
     #[cfg(target_os = "windows")]
     SetLanguage(ConfigLanguage),
     #[cfg(target_os = "windows")]
@@ -1556,6 +1561,8 @@ enum MenuEvent {
     SetShiftMode(ConfigShiftMode),
     SetStatusNotifyMode(StatusNotifyMode),
     SetBatteryOverlay(battery::BatteryOverlayMode),
+    /// `OnChange`, shown for that many seconds.
+    SetBatteryOverlaySecs(u8),
     SetQuitMode(ConfigQuitMode),
     SetClockBurnInMode(ClockBurnInMode),
     #[cfg(target_os = "windows")]
@@ -1572,6 +1579,11 @@ enum MenuEvent {
     /// Media page / tray: the audio visualizer on or off.
     #[cfg(target_os = "windows")]
     ToggleVisualizer,
+    #[cfg(target_os = "windows")]
+    SetAudioSource(ConfigAudioSource),
+    /// The visualizer listens to this output only: endpoint ID and name (`None`: the default output of Windows).
+    #[cfg(target_os = "windows")]
+    SetAudioOutput(Option<(String, String)>),
     /// Tray: run a widget (`None` = stop it, back to the clock).
     #[cfg(target_os = "windows")]
     SetWidget(Option<widgets::WidgetKind>),
@@ -1605,6 +1617,8 @@ fn bind_menu_event(entry: *mut sdl::SDL_TrayEntry, tx: &mpsc::Sender<MenuEvent>,
 
 struct RadioMenu<T> {
     entries: Vec<(*mut sdl::SDL_TrayEntry, T)>,
+    // Translated on Windows only (`translate_tray`).
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     title: *mut sdl::SDL_TrayEntry,
 }
 impl<T: Copy + PartialEq> RadioMenu<T> {
@@ -1752,40 +1766,6 @@ fn main() {
         // It is never switched on here; an old entry is only migrated or repointed (see `startup::prepare`).
         config.startup = startup::prepare().unwrap_or_else(|_| startup::enabled().unwrap_or(config.startup));
     }
-    #[cfg(target_os = "windows")]
-    {
-        // Safety net. `--classic-ui` / `--modern-ui` force a style (and remember it); a previous modern start
-        // that never reached its first paint also falls back to the classic window.
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        let before = config.ui_style;
-        let mut asked_for_modern = false;
-        if args.iter().any(|a| a == "--classic-ui") {
-            config.ui_style = ConfigUiStyle::Classic;
-        } else if args.iter().any(|a| a == "--modern-ui") {
-            config.ui_style = ConfigUiStyle::Modern;
-            asked_for_modern = true;
-        }
-        // An explicit `--modern-ui` is the way to try the modern window again, so it is not overruled by the marker
-        // of the failed start (a start that fails again leaves the marker, and the next plain start is classic).
-        if settings_ui::previous_start_failed() && config.ui_style == ConfigUiStyle::Modern && !asked_for_modern {
-            config.ui_style = ConfigUiStyle::Classic;
-            let turkish = config.language == ConfigLanguage::Turkish;
-            MessageDialog::new()
-                .set_level(MessageLevel::Warning)
-                .set_title("GxOled")
-                .set_description(if turkish {
-                    "Modern arayüz geçen sefer düzgün açılamadı; GxOled klasik arayüze döndü.\nTepsi menüsündeki 'Ayar penceresi biçimi' ile tekrar deneyebilirsiniz."
-                } else {
-                    "The modern interface did not start properly last time, so GxOled went back to the classic one.\nYou can try it again from the tray menu: 'Settings window style'."
-                })
-                .show();
-        }
-        if config.ui_style != before {
-            if let Err(err) = config.save() {
-                eprintln!("Could not save the settings window style: {err}");
-            }
-        }
-    }
     // Retain the GIF path but load frames only when playback is active. A stopped
     // animation must not hold thousands of decoded frames in RAM.
     if config.go_animation.is_some() || config.widget.is_some() { config.animation_playing = false; }
@@ -1890,18 +1870,26 @@ fn main() {
         MenuEvent::SetStatusNotifyMode,
     );
 
+    // One list for the mode and the time of `OnChange` (the captions are `MenuChoice::labels`).
+    let battery_choices = battery::MenuChoice::all();
     let tm_battery_overlay = RadioMenu::new(
         menu,
         c"Battery indicator",
         &[
-            (c"Off", battery::BatteryOverlayMode::Off),
-            (c"On change", battery::BatteryOverlayMode::OnChange),
-            (c"When the headset is low", battery::BatteryOverlayMode::WhenLow),
-            (c"Always (burn-in risk)", battery::BatteryOverlayMode::Always),
+            (c"Off (default)", battery_choices[0]),
+            (c"On change (2 s)", battery_choices[1]),
+            (c"On change (3 s)", battery_choices[2]),
+            (c"On change (4 s)", battery_choices[3]),
+            (c"On change (5 s)", battery_choices[4]),
+            (c"When the headset is low (2 of 8 or less)", battery_choices[5]),
+            (c"Always (high burn-in risk)", battery_choices[6]),
         ],
-        config.battery_overlay,
+        battery::MenuChoice::of(config.battery_overlay, config.battery_overlay_secs),
         &menu_tx,
-        MenuEvent::SetBatteryOverlay,
+        |choice| match choice.mode {
+            battery::BatteryOverlayMode::OnChange => MenuEvent::SetBatteryOverlaySecs(choice.secs),
+            mode => MenuEvent::SetBatteryOverlay(mode),
+        },
     );
 
     let tm_idle_check = menu_check(menu, c"Screensaver when idle", config.idle_timeout);
@@ -2061,15 +2049,7 @@ fn main() {
         config.ui_mode, &menu_tx, MenuEvent::SetUiMode,
     );
     #[cfg(target_os = "windows")]
-    let tm_ui_style_radio = RadioMenu::new(
-        menu, c"Settings window style",
-        &[(c"Modern",ConfigUiStyle::Modern),(c"Classic",ConfigUiStyle::Classic)],
-        config.ui_style, &menu_tx, MenuEvent::SetUiStyle,
-    );
-    #[cfg(target_os = "windows")]
-    if let Err(err)=settings_ui::create(menu_tx.clone(), &config) {
-        eprintln!("GxOled settings window failed: {err}");
-    }
+    settings_ui::create(menu_tx.clone(), &config);
     #[cfg(target_os = "windows")]
     {
         settings_ui::sync(&config);
@@ -2131,12 +2111,10 @@ fn main() {
             StatusNotifyMode::WhenDisconnected=>set(*e,"When disconnected (burn-in risk)","Bağlı değilken (yanık izi riski)"),
         }}
         set(tm_battery_overlay.title,"Battery indicator","Pil göstergesi");
-        for (e,value) in &tm_battery_overlay.entries {match value {
-            battery::BatteryOverlayMode::Off=>set(*e,"Off","Kapalı"),
-            battery::BatteryOverlayMode::OnChange=>set(*e,"On change","Değişince"),
-            battery::BatteryOverlayMode::WhenLow=>set(*e,"When the headset is low","Kulaklık pili azalınca"),
-            battery::BatteryOverlayMode::Always=>set(*e,"Always (burn-in risk)","Her zaman (yanık izi riski)"),
-        }}
+        for (e,choice) in &tm_battery_overlay.entries {
+            let (en,tr)=choice.labels();
+            tray_label(*e,&en,&tr,language);
+        }
         set(tm_idle_check,"Screensaver when idle","Boştayken ekran koruyucu");
         set(tm_shift_radio.title,"OLED screen shift","OLED ekran kaydırma");
         for (e,value) in &tm_shift_radio.entries {match value {
@@ -2178,11 +2156,6 @@ fn main() {
             ConfigUiMode::Window=>set(*e,"Window","Pencere"),
             ConfigUiMode::Hybrid=>set(*e,"Hybrid","Karma"),
         }}
-        set(tm_ui_style_radio.title,"Settings window style","Ayar penceresi biçimi");
-        for (e,value) in &tm_ui_style_radio.entries {match value {
-            ConfigUiStyle::Modern=>set(*e,"Modern","Modern"),
-            ConfigUiStyle::Classic=>set(*e,"Classic","Klasik"),
-        }}
         set(tm_quit_mode_radio.title,"On app quit","Uygulama kapanırken");
         for (e,value) in &tm_quit_mode_radio.entries {match value {
             ConfigQuitMode::Screensaver=>set(*e,"Screensaver","Ekran koruyucu"),
@@ -2200,14 +2173,16 @@ fn main() {
     let icon_hs_disconnect =
         Arc::new(bitmap_from_memory(include_bytes!("../assets/headset_disconnected.png"), 0x80).unwrap());
 
+    // `connected`: `None` until the base station has said whether the headset is on (no icon then, in any mode).
     let notif_update = |dev: &mut DrawDevice,
                         layer: &mut Option<LayerId>,
                         mode: StatusNotifyMode,
-                        connected: bool,
+                        connected: Option<bool>,
                         expiry: DateTime<Local>| {
         if let Some(id) = layer.take() {
             dev.remove_layer(id);
         }
+        let Some(connected) = connected else { return };
         let show = match mode {
             StatusNotifyMode::Off => false,
             StatusNotifyMode::Notify => Local::now() < expiry,
@@ -2247,7 +2222,9 @@ fn main() {
     let mut calc_hotkey_setting = false;
     let mut notif_layer: Option<LayerId> = None;
     let mut notif_expiry = Local::now();
-    let mut is_connected = false;
+    // Whether the headset is on, as the base station last said; `None` before its first report (after the start or a
+    // reconnect). The first report is the state, not a change: it shows no "Notify" icon.
+    let mut is_connected: Option<bool> = None;
     // The batteries the base station reports, and what the indicator shows now (`None`: hidden).
     let mut battery_watch = battery::BatteryWatch::default();
     let mut battery_shown: Option<gxoled_draw::battery::Batteries> = None;
@@ -2307,6 +2284,11 @@ fn main() {
     let mut trim_due: Option<Instant> = Some(Instant::now() + Duration::from_secs(5));
     #[cfg(target_os = "windows")]
     let mut ui_was_active = false;
+    // The outputs the visualizer can listen to, listed while the Media page is on screen (`audio::scan_outputs`).
+    #[cfg(target_os = "windows")]
+    let mut outputs_scan: Option<mpsc::Receiver<Vec<audio::OutputInfo>>> = None;
+    #[cfg(target_os = "windows")]
+    let mut outputs_scanned = ago(Duration::from_secs(60));
 
     // Wait for connect
     let mut last_connect = ago(Duration::from_secs(1));
@@ -2362,13 +2344,6 @@ fn main() {
                     tm_ui_radio.update_checked(mode);
                     settings_ui::set_tray_mode(mode);
                     save_config(&config);
-                }
-                #[cfg(target_os = "windows")]
-                MenuEvent::SetUiStyle(style) => {
-                    config.ui_style=style;
-                    tm_ui_style_radio.update_checked(style);
-                    save_config(&config);
-                    settings_ui::set_style(style);
                 }
                 #[cfg(target_os = "windows")]
                 MenuEvent::SetLanguage(language) => {
@@ -2618,7 +2593,18 @@ fn main() {
                 MenuEvent::SetBatteryOverlay(mode) => {
                     config_updated = true;
                     config.battery_overlay = mode;
-                    tm_battery_overlay.update_checked(mode);
+                    tm_battery_overlay.update_checked(battery::MenuChoice::of(mode, config.battery_overlay_secs));
+                    if mode == battery::BatteryOverlayMode::OnChange {
+                        battery_watch.preview(Instant::now());
+                    }
+                    force_redraw = true;
+                }
+                MenuEvent::SetBatteryOverlaySecs(secs) => {
+                    config_updated = true;
+                    config.battery_overlay = battery::BatteryOverlayMode::OnChange;
+                    config.battery_overlay_secs = battery::normalize_show_for(secs);
+                    tm_battery_overlay.update_checked(battery::MenuChoice::of(config.battery_overlay, config.battery_overlay_secs));
+                    battery_watch.preview(Instant::now());
                     force_redraw = true;
                 }
                 MenuEvent::SetStatusNotifyMode(mode) => {
@@ -2629,7 +2615,7 @@ fn main() {
                     notif_update(
                         &mut dev,
                         &mut notif_layer,
-                        effective_status_notify(mode, config.clock_style, animation_active),
+                        effective_status_notify(mode, config.clock_style, animation_active, battery_corner(battery_shown)),
                         is_connected,
                         notif_expiry,
                     );
@@ -2649,13 +2635,6 @@ fn main() {
                     tm_ui_radio.update_checked(mode);
                     settings_ui::set_tray_mode(mode);
                     config_updated = true;
-                }
-                #[cfg(target_os = "windows")]
-                MenuEvent::SetUiStyle(style) => {
-                    config.ui_style = style;
-                    tm_ui_style_radio.update_checked(style);
-                    config_updated = true;
-                    settings_ui::set_style(style);
                 }
                 #[cfg(target_os = "windows")]
                 MenuEvent::ToggleIdleFromWindow => {
@@ -3132,6 +3111,21 @@ fn main() {
                     last_media = None;
                     config_updated = true;
                 }
+                // A running visualizer is restarted on the new output (the output is part of `sources::Source`);
+                // one that kept failing gets another chance.
+                #[cfg(target_os = "windows")]
+                MenuEvent::SetAudioSource(source) => {
+                    config.audio_source = source;
+                    visualizer_failed = false;
+                    config_updated = true;
+                }
+                #[cfg(target_os = "windows")]
+                MenuEvent::SetAudioOutput(output) => {
+                    config.audio_source = ConfigAudioSource::Manual;
+                    (config.audio_output_id, config.audio_output_name) = output.map_or((None, None), |(id, name)| (Some(id), Some(name)));
+                    visualizer_failed = false;
+                    config_updated = true;
+                }
                 MenuEvent::Quit => break 'main,
             }
         }
@@ -3265,7 +3259,7 @@ fn main() {
                 // It keeps failing: tell the user once and go back to the clock instead of retrying forever.
                 let failed = desired.clone();
                 let (title, text) = match &failed {
-                    Some(sources::Source::Visualizer) => (
+                    Some(sources::Source::Visualizer(_)) => (
                         "GxOled Audio Visualizer",
                         say(
                             &config,
@@ -3292,7 +3286,7 @@ fn main() {
                     .set_description(&format!("{heading}: {text}\n\n{reason}"))
                     .show();
                 match failed {
-                    Some(sources::Source::Visualizer) => visualizer_failed = true,
+                    Some(sources::Source::Visualizer(_)) => visualizer_failed = true,
                     Some(ref s) if s.is_widget() => {
                         config.widget = None;
                         tm_widget_radio.update_checked(None);
@@ -3309,7 +3303,7 @@ fn main() {
             }
             // While the title of a new track is shown, the visualizer keeps running but stays off the screen.
             let hidden = media_banner_until.is_some_and(|until| Instant::now() < until)
-                && go_runner.as_ref().is_some_and(|(s, _)| *s == sources::Source::Visualizer);
+                && go_runner.as_ref().is_some_and(|(s, _)| matches!(s, sources::Source::Visualizer(_)));
             if !idle {
                 if let Some((_, feed))=&go_runner {
                     let mut newest=None;
@@ -3346,6 +3340,13 @@ fn main() {
                 DrawEvent::DeviceDisconnected => {
                     unsafe { sdl::SDL_SetTrayIcon(tray, icon_error.surf) };
                     set_tray_tooltip(tray, config.language, false);
+                    // Nothing is known about the headset and the batteries until the base station is back.
+                    is_connected = None;
+                    if let Some(id) = notif_layer.take() {
+                        dev.remove_layer(id);
+                    }
+                    battery_watch.forget();
+                    force_redraw = true;
                     #[cfg(target_os = "windows")]
                     {
                         settings_ui::set_connected(false);
@@ -3394,19 +3395,17 @@ fn main() {
                 }) => {
                     battery_watch.connection(wireless, cable_charging, Instant::now());
                     force_redraw = true;
-                    if wireless != is_connected {
-                        is_connected = wireless;
-                        notif_expiry = Local::now() + NOTIF_DUR;
-                        let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && (config.go_animation.is_some() || config.widget.is_some()));
-                        notif_update(
-                            &mut dev,
-                            &mut notif_layer,
-                            effective_status_notify(config.status_notify, config.clock_style, animation_active),
-                            is_connected,
-                            notif_expiry,
-                        );
+                    if is_connected != Some(wireless) {
+                        // A change shows the "Notify" icon; the first report after the start or a reconnect does not.
+                        if is_connected.is_some() {
+                            notif_expiry = Local::now() + NOTIF_DUR;
+                        }
+                        is_connected = Some(wireless);
+                        // The per-second pass (forced) puts up the icon of the new state where it belongs.
+                        if let Some(id) = notif_layer.take() {
+                            dev.remove_layer(id);
+                        }
                         last_clock_shift_minute = None;
-                        force_redraw = true;
                     }
                 }
                 DrawEvent::DeviceEvent(_) => {}
@@ -3430,28 +3429,28 @@ fn main() {
             {
                 dev.remove_layer(layer);
             }
-            // The icon does not belong on the Casio face or over an animation (a change of clock style or the start
-            // of an animation leaves it behind otherwise).
-            let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && (config.go_animation.is_some() || config.widget.is_some()));
-            let status_mode = effective_status_notify(config.status_notify, config.clock_style, animation_active);
-            if status_mode == StatusNotifyMode::Off
-                && let Some(layer) = notif_layer.take()
-            {
-                dev.remove_layer(layer);
-            }
-
             // Check if idle
             let idle_now = config.idle_timeout && os.is_idle();
             // The battery indicator, over every screen; not while the screen is idle (blank).
             let battery_wanted = if idle_now {
                 None
             } else {
-                battery_watch.shown(config.battery_overlay, Instant::now())
+                battery_watch.shown(config.battery_overlay, battery::show_for(config.battery_overlay_secs), Instant::now())
             };
             if battery_wanted != battery_shown {
                 battery_shown = battery_wanted;
                 let parts = battery_shown.map_or_else(Vec::new, |b| gxoled_draw::battery::render(&b, SCREEN_DIMS.0));
                 dev.set_overlay(parts.into_iter().map(|(b, x, y)| (Arc::new(b), x, y)).collect());
+            }
+
+            // The icon does not belong on the Casio face, over an animation (a change of clock style or the start
+            // of an animation leaves it behind otherwise) or under the battery indicator's headset.
+            let animation_active = animation_layer.is_some() || (cfg!(target_os = "windows") && (config.go_animation.is_some() || config.widget.is_some()));
+            let status_mode = effective_status_notify(config.status_notify, config.clock_style, animation_active, battery_corner(battery_shown));
+            if status_mode == StatusNotifyMode::Off
+                && let Some(layer) = notif_layer.take()
+            {
+                dev.remove_layer(layer);
             }
             if !idle_now && gif_resume_after_idle {
                 // The user is back: a GIF that was playing when the screen went blank plays again (a Go animation
@@ -3725,6 +3724,21 @@ fn main() {
                     trim_working_set();
                 }
             }
+            // The outputs of the Media page: listed again every 3 s while the page is on screen (an output that is
+            // plugged in or out shows up), on a thread of their own.
+            if let Some(rx) = &outputs_scan {
+                match rx.try_recv() {
+                    Ok(outputs) => {
+                        settings_ui::set_audio_outputs(outputs);
+                        outputs_scan = None;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => outputs_scan = None,
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+            } else if ui_active && outputs_scanned.elapsed() >= Duration::from_secs(3) && settings_ui::media_page_visible() {
+                outputs_scanned = Instant::now();
+                outputs_scan = Some(audio::scan_outputs());
+            }
             if ui_active && (last_preview_tick.elapsed() >= Duration::from_millis(40) || force_redraw) {
                 last_preview_tick = Instant::now();
                 let (screen_w, screen_h) = dev.dimensions();
@@ -3835,14 +3849,12 @@ mod clock_style_order_tests {
                 "Right Calendar",
             ]
         );
-        // Every style once; the classic window's control ids are fixed and map back.
+        // Every style once, and the tray shows the same names.
         for (i, style) in ConfigClockStyle::ALL.iter().enumerate() {
             let name = style.names().0;
             assert!(!ConfigClockStyle::ALL[..i].contains(style), "{name} twice");
-            assert!(ConfigClockStyle::from_classic_id(style.classic_id()) == Some(*style), "{name}");
             assert_eq!(style.tray_title().to_str().unwrap(), name);
         }
-        assert!(ConfigClockStyle::from_classic_id(315).is_none());
     }
 }
 
@@ -3861,7 +3873,7 @@ mod single_instance_tests {
 
 #[cfg(test)]
 mod volume_osd_hold_setting_tests {
-    use super::{normalize_volume_osd_hold_ms, Config, DEFAULT_VOLUME_OSD_HOLD_MS, VOLUME_OSD_HOLD_CHOICES_MS};
+    use super::{battery, normalize_volume_osd_hold_ms, Config, ConfigAudioSource, ConfigTheme, DEFAULT_VOLUME_OSD_HOLD_MS, VOLUME_OSD_HOLD_CHOICES_MS};
 
     #[test]
     fn default_is_two_and_a_half_seconds_and_selectable() {
@@ -3891,6 +3903,29 @@ mod volume_osd_hold_setting_tests {
         assert_eq!(new.volume_osd_hold_ms, 4000);
         let odd = Config::parse_config("volume_osd_hold_ms = 99999\n").expect("odd config parses");
         assert_eq!(odd.volume_osd_hold_ms, 5000);
+    }
+
+    #[test]
+    fn the_v1_1_settings_have_their_defaults_and_odd_values_are_dropped() {
+        let old = Config::parse_config("show_media = true\nui_style = \"Classic\"\ntheme = \"Light\"\n").expect("a v1.0.0 file parses");
+        assert!(old.theme == ConfigTheme::Light, "the theme of v1.0.0 stays");
+        assert!(old.battery_overlay == battery::BatteryOverlayMode::Off && old.battery_overlay_secs == battery::DEFAULT_SHOW_FOR_SECS);
+        assert!(old.audio_source == ConfigAudioSource::Automatic && old.audio_output_id.is_none());
+        let new = Config::parse_config(
+            "theme = \"Arctic\"\nbattery_overlay = \"OnChange\"\nbattery_overlay_secs = 3\naudio_source = \"Manual\"\n\
+             audio_output_id = \"{0.0.0.00000000}.{5f1c4a8e}\"\naudio_output_name = \"Speakers\"\n",
+        )
+        .expect("a v1.1.0 file parses");
+        assert!(new.theme == ConfigTheme::Arctic && new.battery_overlay_secs == 3 && new.audio_source == ConfigAudioSource::Manual);
+        assert_eq!((new.audio_output_id.as_deref(), new.audio_output_name.as_deref()), (Some("{0.0.0.00000000}.{5f1c4a8e}"), Some("Speakers")));
+        let saved = toml::to_string(&new).expect("saves");
+        let back = Config::parse_config(&saved).expect("reads back");
+        assert!(back.theme == ConfigTheme::Arctic && back.audio_output_id == new.audio_output_id && back.battery_overlay_secs == 3);
+        let odd = Config::parse_config("battery_overlay_secs = 9\naudio_output_id = \"\"\naudio_output_name = \"x\"\n").expect("parses");
+        assert_eq!(odd.battery_overlay_secs, battery::DEFAULT_SHOW_FOR_SECS);
+        assert!(odd.audio_output_id.is_none() && odd.audio_output_name.is_none(), "an empty ID is none, and so is its name");
+        let long = format!("audio_output_id = \"{}\"\n", "x".repeat(600));
+        assert!(Config::parse_config(&long).expect("parses").audio_output_id.is_none(), "too long for an endpoint ID");
     }
 }
 
@@ -4373,7 +4408,7 @@ mod status_icon_tests {
     fn the_icon_follows_the_chosen_mode_on_an_ordinary_clock() {
         for style in [ConfigClockStyle::DigitalOriginal, ConfigClockStyle::DigitalBold, ConfigClockStyle::AnalogRound, ConfigClockStyle::AnalogSquare] {
             for mode in MODES {
-                assert!(effective_status_notify(mode, style, false) == mode);
+                assert!(effective_status_notify(mode, style, false, false) == mode);
             }
         }
     }
@@ -4381,9 +4416,20 @@ mod status_icon_tests {
     #[test]
     fn the_casio_face_and_every_animation_have_no_icon() {
         for mode in MODES {
-            assert!(effective_status_notify(mode, ConfigClockStyle::CasioF91W, false) == StatusNotifyMode::Off);
-            assert!(effective_status_notify(mode, ConfigClockStyle::DigitalOriginal, true) == StatusNotifyMode::Off);
-            assert!(effective_status_notify(mode, ConfigClockStyle::CasioF91W, true) == StatusNotifyMode::Off);
+            assert!(effective_status_notify(mode, ConfigClockStyle::CasioF91W, false, false) == StatusNotifyMode::Off);
+            assert!(effective_status_notify(mode, ConfigClockStyle::DigitalOriginal, true, false) == StatusNotifyMode::Off);
+            assert!(effective_status_notify(mode, ConfigClockStyle::CasioF91W, true, false) == StatusNotifyMode::Off);
+        }
+    }
+
+    #[test]
+    fn the_icon_waits_while_the_battery_indicator_shows_the_headset() {
+        use gxoled_draw::battery::{Batteries, Headset};
+        let headset = Some(Batteries { headset: Some(Headset::Battery(6)), spare: 0 });
+        let spare_only = Some(Batteries { headset: None, spare: 8 });
+        assert!(battery_corner(headset) && !battery_corner(spare_only) && !battery_corner(None));
+        for mode in MODES {
+            assert!(effective_status_notify(mode, ConfigClockStyle::DigitalOriginal, false, true) == StatusNotifyMode::Off);
         }
     }
 }

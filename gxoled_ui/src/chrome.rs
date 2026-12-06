@@ -6,7 +6,7 @@ use crate::{
     ids,
     model::Page,
     scene::{HitKind, OverlayKind, Rect, Text},
-    theme::Tone,
+    theme::{ThemeId, Tone},
 };
 
 pub const SIDEBAR_W: f32 = 200.0;
@@ -235,7 +235,8 @@ pub fn settings_summary(c: &mut Ctx, x: f32, y: f32, w: f32) -> Rect {
         (ids::MODE_HYBRID, c.t("Hybrid", "Karma")),
     ]);
     let language = c.choice_label(&[(ids::LANG_EN, "English"), (ids::LANG_TR, "Türkçe")]);
-    let appearance = c.choice_label(&[(ids::THEME_LIGHT, c.t("Light", "Açık")), (ids::THEME_DARK, c.t("Dark", "Koyu"))]);
+    let themes: Vec<(u32, &str)> = ThemeId::ALL.iter().map(|t| (t.id(), c.lang().t(t.names().0, t.names().1))).collect();
+    let appearance = c.choice_label(&themes);
     let startup_on = c.checked(ids::STARTUP);
     let closing = c.choice_label(&[
         (ids::QUIT_SCREENSAVER, c.t("Screensaver", "Ekran koruyucu")),
@@ -245,7 +246,7 @@ pub fn settings_summary(c: &mut Ctx, x: f32, y: f32, w: f32) -> Rect {
     let rows = [
         (c.t("Opening mode", "Açılış modu"), mode, p.accent),
         (c.t("Language", "Dil"), language, p.text),
-        (c.t("Appearance", "Görünüm"), appearance, p.text),
+        (c.t("Theme", "Tema"), appearance, p.text),
         (c.t("Start with Windows", "Windows ile başlat"), startup, if startup_on { p.green } else { p.text_muted }),
         (c.t("When GxOled closes", "GxOled kapanırken"), closing, p.text),
     ];

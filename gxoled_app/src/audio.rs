@@ -1,11 +1,16 @@
 //! The default sound output of Windows for the Volume widget (v0.9.0): master volume, mute and the peak level of
 //! each channel (Core Audio: `IAudioEndpointVolume`, `IAudioMeterInformation`). Read only; GxOled never changes
-//! the volume.
+//! the volume. Since v1.1.0 also the list of outputs the audio visualizer can listen to (Media page).
 #![cfg(target_os = "windows")]
 
+use std::sync::mpsc::{self, Receiver};
+
+use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
-use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::Media::Audio::{DEVICE_STATE_ACTIVE, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, STGM_READ};
+use windows::core::GUID;
 
 /// One reading.
 pub struct Reading {
@@ -30,7 +35,7 @@ pub fn init_thread() {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 }
 
-fn default_id(enumerator: &IMMDeviceEnumerator) -> windows::core::Result<(windows::Win32::Media::Audio::IMMDevice, String)> {
+fn default_id(enumerator: &IMMDeviceEnumerator) -> windows::core::Result<(IMMDevice, String)> {
     unsafe {
         let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
         let raw = device.GetId()?;
@@ -68,4 +73,83 @@ impl Output {
             Ok(Reading { level, muted, peaks })
         }
     }
+}
+
+/// An output (render endpoint) of Windows that the audio visualizer can listen to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputInfo {
+    /// Endpoint ID (`IMMDevice::GetId`): what the helper's `--audio-output` takes.
+    pub id: String,
+    /// The name Windows shows, e.g. "Speakers (Realtek(R) Audio)".
+    pub name: String,
+    /// The default output of Windows.
+    pub default: bool,
+}
+
+/// `PKEY_Device_FriendlyName` (functiondiscoverykeys_devpkey.h), defined here instead of enabling the whole
+/// FunctionDiscovery API of the `windows` crate.
+const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
+
+fn device_id(device: &IMMDevice) -> Option<String> {
+    unsafe {
+        let raw = device.GetId().ok()?;
+        let id = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        id.filter(|id| !id.is_empty())
+    }
+}
+
+fn friendly_name(device: &IMMDevice) -> Option<String> {
+    unsafe {
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        let mut value = store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME).ok()?;
+        let text = PropVariantToStringAlloc(&value);
+        let _ = PropVariantClear(&mut value);
+        let text = text.ok()?;
+        let name = text.to_string().ok();
+        CoTaskMemFree(Some(text.0 as *const _));
+        name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty())
+    }
+}
+
+/// The active outputs, the default one first, then in Windows' order; empty when Core Audio cannot be used. Call
+/// on a thread that joined COM (`init_thread`).
+pub fn render_outputs() -> Vec<OutputInfo> {
+    unsafe {
+        let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return Vec::new();
+        };
+        let default = default_id(&enumerator).map(|(_, id)| id).unwrap_or_default();
+        let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return Vec::new();
+        };
+        let count = collection.GetCount().unwrap_or(0).min(32);
+        let mut list = Vec::new();
+        for i in 0..count {
+            let Ok(device) = collection.Item(i) else { continue };
+            let Some(id) = device_id(&device) else { continue };
+            let name = friendly_name(&device).unwrap_or_else(|| id.clone());
+            list.push(OutputInfo { default: id == default, id, name });
+        }
+        // Stable: the default output first, the others keep Windows' order.
+        list.sort_by_key(|o| !o.default);
+        list
+    }
+}
+
+/// List the outputs on a short-lived thread of its own: COM joins the multithreaded apartment there, not on the
+/// caller's thread (the main thread's file dialogs need a single-threaded one), and the caller never waits. If the
+/// thread cannot start, the channel just closes: no list this time.
+pub fn scan_outputs() -> Receiver<Vec<OutputInfo>> {
+    let (tx, rx) = mpsc::channel();
+    let _ = std::thread::Builder::new().name("gxoled-audio-outputs".into()).spawn(move || {
+        let joined = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        // Every COM object of the scan is released when `render_outputs` returns.
+        let list = render_outputs();
+        if joined {
+            unsafe { CoUninitialize() };
+        }
+        let _ = tx.send(list);
+    });
+    rx
 }

@@ -1,5 +1,5 @@
-//! Action identifiers. They deliberately reuse the numeric control IDs of the classic Win32 window, so the
-//! application maps them to `MenuEvent` with exactly the same table for both interfaces.
+//! Action identifiers. Most of them are the numeric control ids of the classic Win32 window (removed in v1.1.0),
+//! which is why they look scattered; the application maps them to `MenuEvent`s (`modern_ui::menu_event_for`).
 
 pub const MODE_TRAY: u32 = 300;
 pub const MODE_WINDOW: u32 = 301;
@@ -43,9 +43,14 @@ pub const LANG_EN: u32 = 380;
 pub const LANG_TR: u32 = 381;
 pub const THEME_LIGHT: u32 = 390;
 pub const THEME_DARK: u32 = 391;
-/// Settings-window style: modern or classic.
-pub const UI_MODERN: u32 = 392;
-pub const UI_CLASSIC: u32 = 393;
+// v1.1.0: more themes, in the place of the classic window's switch (392 / 393 were Modern / Classic).
+pub const THEME_BLACK: u32 = 392;
+pub const THEME_ARCTIC: u32 = 393;
+pub const THEME_CRIMSON: u32 = 394;
+pub const THEME_VIOLET: u32 = 395;
+pub const THEME_SAND: u32 = 396;
+/// The theme tiles, in the order of `theme::ThemeId::ALL`.
+pub const THEMES: [u32; 7] = [THEME_DARK, THEME_LIGHT, THEME_BLACK, THEME_ARCTIC, THEME_CRIMSON, THEME_VIOLET, THEME_SAND];
 
 pub const IDLE: u32 = 354;
 pub const MEDIA: u32 = 355;
@@ -76,6 +81,8 @@ pub const BATTERY_OFF: u32 = 656;
 pub const BATTERY_CHANGE: u32 = 657;
 pub const BATTERY_LOW: u32 = 658;
 pub const BATTERY_ALWAYS: u32 = 659;
+/// 690..=693: how long a change shows the battery indicator, one per entry of `pages::BATTERY_SECS` (v1.1.0).
+pub const BATTERY_SECS_BASE: u32 = 690;
 pub const QUIT_SCREENSAVER: u32 = 660;
 pub const QUIT_STOCK_UI: u32 = 661;
 /// 670..=676, one per entry of the volume-screen-time choices.
@@ -118,6 +125,12 @@ pub const STUDIO_SLIDER_COUNT: usize = 11;
 // Media page (v0.7.0).
 /// Audio visualizer while media plays (toggle).
 pub const VISUALIZER: u32 = 6350;
+/// Where the visualizer listens (Media page, v1.1.0): the output that plays, or the one chosen in the list below.
+pub const AUDIO_SOURCE_AUTO: u32 = 6351;
+pub const AUDIO_SOURCE_MANUAL: u32 = 6352;
+/// 6420..6435: the rows of the list of outputs (`UiModel::audio_outputs`), shown with `AUDIO_SOURCE_MANUAL`.
+pub const AUDIO_OUTPUT_BASE: u32 = 6420;
+pub const AUDIO_OUTPUT_MAX: u32 = 16;
 /// 6355..=6357 = classic text, Modern Card, Centered Studio.
 pub const MEDIA_STYLE_BASE: u32 = 6355;
 pub const MEDIA_STYLE_COUNT: u32 = 3;

@@ -4,18 +4,18 @@
 
 <p align="center">
   <b>An unofficial OLED control panel for compatible SteelSeries base stations.</b><br>
-  Clock styles, media screens with a progress bar, a system monitor, a calculator, a volume meter, burn-in mitigation, SteelClock-Go animations and widgets, an audio visualizer, screen and webcam mirrors, a GIF editor, brightness controls and a native Windows settings window — built on <a href="https://github.com/JerwuQu/ggoled">JerwuQu/ggoled</a>.
+  Clock styles, media screens with a progress bar, a system monitor, a calculator, a volume meter, a battery indicator, burn-in mitigation, SteelClock-Go animations and widgets, an audio visualizer, screen and webcam mirrors, a GIF editor, brightness controls and a native Windows settings window with seven themes — built on <a href="https://github.com/JerwuQu/ggoled">JerwuQu/ggoled</a>.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.0.0"><img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-ff6b00?style=for-the-badge"></a>
+  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.1.0"><img alt="Release v1.1.0" src="https://img.shields.io/badge/release-v1.1.0-ff6b00?style=for-the-badge"></a>
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows-1f2937?style=for-the-badge">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-1f2937?style=for-the-badge"></a>
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-1f2937?style=for-the-badge">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.0.0"><b>Download v1.0.0</b></a>
+  <a href="https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.1.0"><b>Download v1.1.0</b></a>
   &nbsp;·&nbsp; <a href="#new-in-this-release">New</a>
   &nbsp;·&nbsp; <a href="#features">Features</a>
   &nbsp;·&nbsp; <a href="#gallery">Gallery</a>
@@ -25,34 +25,36 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/gxoled-advanced-main.gif" alt="A tour of the GxOled Advanced settings window: the clock gallery, an animation, GIF Studio, the media screen, the widgets, the Display and About pages and the light theme in Turkish, with the Live OLED panel following every change" width="900"><br>
-  <sub>The settings window of v1.0.0: the Live OLED panel on the right shows what the base station displays. Drawn by the window's own interface code (<a href="tools/make_readme_images.py"><code>tools/make_readme_images.py</code></a>); the frame of Windows is left out.</sub>
+  <img src="docs/images/gxoled-advanced-main.gif" alt="A tour of the GxOled Advanced settings window: the clock gallery, an animation, GIF Studio, the media screen, the widgets, the Display page with the battery indicator, the General page with its themes, the About page and the Media page in the Arctic theme in Turkish, with the Live OLED panel following every change" width="900"><br>
+  <sub>The settings window of v1.1.0: the Live OLED panel on the right shows what the base station displays. Drawn by the window's own interface code (<a href="tools/make_readme_images.py"><code>tools/make_readme_images.py</code></a>); the frame of Windows is left out.</sub>
 </p>
 
 ## New in this release
 
-**v1.0.0** — the first stable release of GxOled Advanced: the clock gallery in a new order, friendlier defaults, a gallery of everything the OLED can show, and a round of fixes and optimisation.
+**v1.1.0** — five contributions by **[fraustiz](https://github.com/fraustiz)** merged and extended, seven themes in the place of the classic settings window, and a battery indicator on the OLED.
 
-- **Clock gallery** — a new order (Digital Standard, Digital Big, Monochrome Bold, Segment, Casio Digital Dial, Analog Round, Analog Square, Modern Round, Modern Square, Clean Digital, Left Calendar, Right Calendar), the same in the tray and the classic window; *Big Bold*, *Modern Analog* and *Split Tech* are now **Monochrome Bold**, **Modern Round** and **Left Calendar**.
-- **Defaults** — new settings show the media information in **Centered Studio** and mirror the screen at **30 fps** (a saved choice stays as it is).
-- **GIF Studio** — the red trash can sits next to Play / Pause.
-- **About** — a short list in small print: the projects GxOled was inspired by, its fonts, icons and main libraries (both windows).
-- **Fixes** — *Current setup* named every clock style and running widget (it showed "—" for the newer styles); the media setting is no longer switched off when Windows' media service is not ready yet at sign-in.
-- **Lighter** — the main loop no longer wakes 100 times a second while an animation or widget runs.
+- **AMD GPU temperature** — the System Monitor reads a Radeon's temperature from AMD's driver; it showed `--` without a sensor app *(fraustiz, #1)*.
+- **Audio source of the visualizer** (Media page) — **Automatic** (default) follows the output that plays, also with SteelSeries Sonar or Voicemeeter *(fraustiz, #2)*; **Manual** listens to the output you pick from the PC's list.
+- **Battery indicator** — the headset's and the spare battery's charge over every screen, drawn like the base station's own screen: **Off** (default), **On change** (2, 3, 4 or 5 s), **When the headset is low** (2 of 8 or less), **Always** (high burn-in risk) *(fraustiz, #5; times added)*.
+- **Shut-down, restart, sign-out** — the OLED gets GxOled's quit screen instead of keeping the last frame *(fraustiz, #3)*.
+- **Headset state on Windows** — the base station's answers now arrive (batteries, headset on / off) *(fraustiz, #4)*, so the connection icon is right from the start.
+- **Themes** — the classic window is gone; *General → Theme*: Dark, Light, OLED Black, Arctic, Crimson, Violet, Sand.
+- **Credits** — a *Contributors* list in About.
 
-Compiled and unit-tested (Linux; Windows in CI); **not verified on a physical base station**. Details: [`docs/WIDGETS.md`](docs/WIDGETS.md) · open points: [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md).
+Compiled and unit-tested (Linux; Windows in CI); fraustiz verified each pull request on his PC with an Arctis Nova Pro Wireless, the merged release was **not verified on a physical base station**. Details: [`CHANGELOG.md`](CHANGELOG.md) · open points: [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md).
 
 ## Features
 
 - **Clock gallery** — 12 styles: Digital Standard and Big, Monochrome Bold, Segment, a Casio-inspired digital dial, round and square analog dials, Modern Round and Square, Clean Digital and two calendar designs; thumbnails are the real OLED pictures and a live 128 × 64 preview follows every change.
 - **OLED burn-in mitigation** — an independent screen shifter plus clock-specific **Random Movements** and **No overlapping Pixels** modes. These distribute static pixel usage; they **do not guarantee** that burn-in cannot occur.
 - **Animations** — SteelClock's **Matrix Rain**, **Hyperspace**, **Star Wars Intro**, **Game of Life** and **Hacker Code**, and GxOled's **Fire**, **Snowfall**, **Pong**, **Bounce**, **Fireworks**, **Rain**, **Aquarium**, **Lava Lamp**, **Plasma**, **3D Wireframe**, **Snake**, **Breakout**, **Falling Blocks** and **Maze** (19 built-ins), with editable / importable / exportable JSON profiles (up to 8 layered widgets of 31 types, any screen size). The Go renderer runs as a supervised helper; GxOled retains control of the USB/OLED connection.
-- **Widgets** — **System Monitor** (own readings plus MSI Afterburner, RTSS, Core Temp, HWiNFO, AIDA64, LibreHardwareMonitor), **Calculator**, **Volume**, **Screen Mirror** (SteelClock) and **Webcam Mirror** (GxOled) on the OLED ([`docs/WIDGETS.md`](docs/WIDGETS.md)).
+- **Widgets** — **System Monitor** (own readings, GPU temperature from NVIDIA's and AMD's drivers, plus MSI Afterburner, RTSS, Core Temp, HWiNFO, AIDA64, LibreHardwareMonitor), **Calculator**, **Volume**, **Screen Mirror** (SteelClock) and **Webcam Mirror** (GxOled) on the OLED ([`docs/WIDGETS.md`](docs/WIDGETS.md)).
 - **Media screens** — three styles for what plays (title, artist, a progress bar and the times) from Windows' media session.
-- **Audio Visualizer** — SteelClock's spectrum bars of the sound that plays, shown while music plays (Media page, on by default).
+- **Audio Visualizer** — SteelClock's spectrum bars of the sound that plays, shown while music plays (Media page, on by default); it follows the output that plays (SteelSeries Sonar, Voicemeeter) or listens to one you choose.
+- **Battery indicator** — the headset's and the spare battery's charge in the top corners, like the base station's own screen, over every clock, animation, GIF and widget (Display page; off by default).
 - **GIF Studio** — edit a GIF for the OLED: fit/rotate/mirror/zoom/shift, background, brightness/contrast/gamma/threshold/auto levels, Floyd–Steinberg, Atkinson, ordered, threshold or no dithering, speed, minimum frame time, trim and loop, with live source and OLED-result previews. Play it on the base station, save the settings as a project, export the result as a two-colour GIF. Processing model after [GGIF-Studio](https://github.com/D4rkTT/GGIF-Studio) (MIT); layers, text and a timeline are not included yet. Details: [`docs/GIF-STUDIO.md`](docs/GIF-STUDIO.md).
 - **Display & daily controls** — device brightness levels 1–10, idle screensaver/stock display behavior, native volume overlay cooperation with a selectable hold time (**Display → Volume screen time**, 1–5 s, default 2.5 s), and optional media information.
-- **Native Windows settings** — modern interface (default) or the classic window in the same EXE, dark/light, English/Türkçe, Tray/Window/Hybrid modes, optional Windows startup, and saved preferences ([`docs/MODERN-UI.md`](docs/MODERN-UI.md)).
+- **Native Windows settings** — one modern window with seven themes (Dark, Light, OLED Black, Arctic, Crimson, Violet, Sand), English/Türkçe, Tray/Window/Hybrid modes, optional Windows startup, and saved preferences ([`docs/MODERN-UI.md`](docs/MODERN-UI.md)).
 - **At a glance in the tray** — the tray icon is the black "Gx" while a base station is connected and turns red when none is found; its tooltip says so in words.
 
 ## Gallery
@@ -139,6 +141,8 @@ Every picture here is drawn by GxOled's own code — the OLED screens by the sam
   <tr>
     <td align="center" valign="top"><img src="docs/images/oled/media-classic.png" alt="Media screen, Classic" width="200"><br><sub>Media · Classic</sub></td>
     <td align="center" valign="top"><img src="docs/images/oled/gif-studio-sample.gif" alt="GIF Studio's sample GIF as the OLED shows it" width="200"><br><sub>GIF Studio · sample GIF</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/battery-clock.png" alt="The battery indicator over a clock: the headset's battery at 6 of 8 top left, a full spare battery top right" width="200"><br><sub>Battery indicator · over a clock</sub></td>
+    <td align="center" valign="top"><img src="docs/images/oled/battery-animation.gif" alt="The battery indicator over the Fireworks animation: the headset charging over its cable, the spare battery half full" width="200"><br><sub>Battery indicator · over an animation</sub></td>
   </tr>
 </table>
 
@@ -146,25 +150,25 @@ Every picture here is drawn by GxOled's own code — the OLED screens by the sam
 
 <table>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/gallery/01.png" alt="General: opening mode, language, appearance and Start with Windows" width="270"><br><sub>General</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/01.png" alt="General: opening mode, language, Start with Windows, when GxOled closes and the gallery of the seven themes" width="270"><br><sub>General</sub></td>
     <td align="center" valign="top"><img src="docs/images/gallery/02.png" alt="Clock: the gallery of 12 styles and the Live OLED panel" width="270"><br><sub>Clock</sub></td>
     <td align="center" valign="top"><img src="docs/images/gallery/03.png" alt="Animations: the 19 built-in profiles, Fireworks playing" width="270"><br><sub>Animations</sub></td>
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/images/gallery/04.png" alt="GIF Studio: library, preview with the trash can next to Pause, picture settings" width="270"><br><sub>GIF Studio</sub></td>
-    <td align="center" valign="top"><img src="docs/images/gallery/05.png" alt="Media: Show media metadata and the media styles, Centered Studio selected" width="270"><br><sub>Media</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/05.png" alt="Media: Show media metadata, the Audio Visualizer, its audio source (Automatic) and the media styles" width="270"><br><sub>Media</sub></td>
     <td align="center" valign="top"><img src="docs/images/gallery/06.png" alt="Widgets: Screen Mirror and Webcam Mirror, the System Monitor running" width="270"><br><sub>Widgets</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/gallery/07.png" alt="Display: screensaver, burn-in protection, brightness and volume screen time" width="270"><br><sub>Display</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/07.png" alt="Display, scrolled down: connection status icon, battery indicator with its modes and times, brightness and volume screen time" width="270"><br><sub>Display</sub></td>
     <td align="center" valign="top"><img src="docs/images/gallery/08.png" alt="About: links, credits and licence" width="270"><br><sub>About</sub></td>
-    <td align="center" valign="top"><img src="docs/images/gallery/09.png" alt="The Clock page in the light theme, in Turkish" width="270"><br><sub>Light theme · Türkçe</sub></td>
+    <td align="center" valign="top"><img src="docs/images/gallery/09.png" alt="The Media page in the Arctic theme, in Turkish: Manual audio source with the list of the PC's outputs" width="270"><br><sub>Arctic theme · Türkçe</sub></td>
   </tr>
 </table>
 
 ## Get started
 
-1. Download [**`GxOled.Advanced.v1.0.0.exe`**](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/download/v1.0.0/GxOled.Advanced.v1.0.0.exe) from the [v1.0.0 release](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.0.0). To verify it, compare its SHA-256 with `SHA256SUMS.txt` (next to the download, `sha256sum -c SHA256SUMS.txt` does it).
+1. Download [**`GxOled.Advanced.v1.1.0.exe`**](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/download/v1.1.0/GxOled.Advanced.v1.1.0.exe) from the [v1.1.0 release](https://github.com/Bocha-Boston/GxOled-Steelseries-Oled-Control-Panel/releases/tag/v1.1.0). To verify it, compare its SHA-256 with `SHA256SUMS.txt` (next to the download, `sha256sum -c SHA256SUMS.txt` does it).
 2. Connect a supported **SteelSeries base station** over USB and run GxOled.
 3. Open **Settings** (using the tray icon or the configured window mode). Select **Clock**, **Animations**, **GIF Studio**, or **Display**.
 4. Use **Display → Clock burn-in protection** for clock movement, and **Display → OLED screen shift** for whole-screen shifting.
@@ -181,7 +185,7 @@ The sections below are intentionally collapsed for everyday users. They are **so
 <details>
 <summary><strong>1. Architecture, module map and single-owner OLED pipeline</strong></summary>
 
-GxOled combines a Rust device backend, an SDL3/tray application, native Win32 settings windows, and an embedded Go animation process:
+GxOled combines a Rust device backend, an SDL3/tray application, a native Win32 settings window, and an embedded Go animation process:
 
 | Location | Purpose |
 |---|---|
@@ -189,10 +193,11 @@ GxOled combines a Rust device backend, an SDL3/tray application, native Win32 se
 | `gxoled_draw/src/` | One-bit frame composition on a 30 fps render thread, clocks, text, OLED screen shifting, animation layers (also the simple GIF decoder the CLI uses) |
 | `gxoled_draw/src/casio.rs` | Casio-inspired 128 × 64 clock rendering |
 | `gxoled_studio/src/` | GIF Studio engine: settings, decoding with limits, fit/rotate/zoom, tone and dither, playback plan, GIF export, project files — no OS dependency, see [`docs/GIF-STUDIO.md`](docs/GIF-STUDIO.md) |
-| `gxoled_ui/` | Modern settings toolkit: layout, SVG scene rasterised by `resvg`, embedded Inter fonts and Lucide icons, interaction state machine — no OS dependency |
+| `gxoled_ui/` | Settings window toolkit: layout, SVG scene rasterised by `resvg`, embedded Inter fonts and Lucide icons, interaction state machine, the seven themes (`theme.rs`) — no OS dependency |
 | `gxoled_app/src/main.rs` | Settings/configuration, tray events, clocks and animation state |
-| `gxoled_app/src/settings_window.rs` | **Classic** native Windows settings UI — preserve its layout; it stays selectable and is the automatic fallback |
-| `gxoled_app/src/modern_window.rs`, `modern_ui.rs`, `settings_ui.rs` | Modern settings interface (Win32 host, bridge, style switch) — see [`docs/MODERN-UI.md`](docs/MODERN-UI.md) |
+| `gxoled_app/src/modern_window.rs`, `modern_ui.rs`, `settings_ui.rs` | The settings window (Win32 host, bridge to the application, failure guard) — see [`docs/MODERN-UI.md`](docs/MODERN-UI.md); the classic window was removed in v1.1.0 |
+| `gxoled_app/src/shell.rs`, `profile_files.rs` | Message pump, tray-click hook, links, message boxes; the profile list and files |
+| `gxoled_app/src/battery.rs`, `session.rs`, `audio.rs` | When the battery indicator shows; the end of a Windows session; the Volume widget's readings and the list of audio outputs |
 | `gxoled_app/src/go_bridge.rs` | Starts and supervises the Go helper and consumes raw monochrome frames |
 | `gxoled_app/src/sources.rs`, `widgets.rs`, `webcam.rs` | One frame source at a time (animation, visualizer, screen / webcam mirror), widget settings, the Media Foundation webcam — see [`docs/WIDGETS.md`](docs/WIDGETS.md) |
 | `gxoled_app/src/startup.rs` | *Start with Windows* (Run key + Task Manager's StartupApproved mark) |
@@ -204,6 +209,8 @@ GxOled combines a Rust device backend, an SDL3/tray application, native Win32 se
 | `.github/workflows/` | `build.yml` (tests, Go helper, README check, Windows / MinGW / Flatpak builds) and `release.yml` (publishes a release when a `release/v<version>-advanced` branch is pushed) |
 
 **Frame ownership:** Go renders `128 × 64` single-bit frames (1,024 bytes, MSB-first). Rust receives those frames and is the **only component** that writes to the base station via USB/HID. The Go helper does not contact the device or GameSense. Do not add a second simultaneous OLED writer.
+
+**Contributors:** [fraustiz](https://github.com/fraustiz) — the AMD GPU temperature, the visualizer following the output that plays, the OLED at the end of a session, the Windows HID queries and the battery indicator (v1.1.0).
 
 **Third-party provenance:** the app is derived from [JerwuQu/ggoled](https://github.com/JerwuQu/ggoled); the seven Go widgets and supporting code derive from [pozitronik/steelclock-go](https://github.com/pozitronik/steelclock-go) (see [`go_animations/UPSTREAM.md`](go_animations/UPSTREAM.md)). GIF Studio is an independent Rust reimplementation of the processing model of [D4rkTT/GGIF-Studio](https://github.com/D4rkTT/GGIF-Studio) (MIT), not a bundled Electron UI. Licences and notices: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Preserve licenses and attribution.
 
@@ -276,18 +283,18 @@ Preserve both profile-copy locations when you edit built-in defaults; `//go:embe
 
 OLED protection **reduces risk**, not panel wear. Avoid leaving static imagery at high brightness indefinitely.
 
-**GIF Studio** (since v0.6.0): a single-GIF editor (crate `gxoled_studio`, page in `gxoled_ui`) with live previews, playback on the OLED, GIF export and project files — see [`docs/GIF-STUDIO.md`](docs/GIF-STUDIO.md). It is not a layer editor, text/video editor or draggable timeline. Keep development claims separate from release claims. The application bounds image size, frame count and decoded pixels for safety. The settings window, the classic window and the tray menu play GIFs through `gxoled_studio`; the **CLI** (`gxoled-cli anim`) uses its own simple decoder in `gxoled_draw::decode_frames`, without the Studio limits.
+**GIF Studio** (since v0.6.0): a single-GIF editor (crate `gxoled_studio`, page in `gxoled_ui`) with live previews, playback on the OLED, GIF export and project files — see [`docs/GIF-STUDIO.md`](docs/GIF-STUDIO.md). It is not a layer editor, text/video editor or draggable timeline. Keep development claims separate from release claims. The application bounds image size, frame count and decoded pixels for safety. The settings window and the tray menu play GIFs through `gxoled_studio`; the **CLI** (`gxoled-cli anim`) uses its own simple decoder in `gxoled_draw::decode_frames`, without the Studio limits.
 
-**Configuration:** on Windows settings normally reside at `%APPDATA%\GxOled\config.toml` and are persisted between launches; a file that cannot be read is kept as `config.toml.bad` before fresh settings replace it. Keep backwards compatibility for existing serialized enum variants and stored paths. Windows startup registration belongs to the current user rather than a system-wide installation. Device brightness uses protocol steps 1–10 (both windows show them as 10 % … 100 %); they are steps of the base station, not calibrated luminance.
+**Configuration:** on Windows settings normally reside at `%APPDATA%\GxOled\config.toml` and are persisted between launches; a file that cannot be read is kept as `config.toml.bad` before fresh settings replace it. Keep backwards compatibility for existing serialized enum variants and stored paths. Windows startup registration belongs to the current user rather than a system-wide installation. Device brightness uses protocol steps 1–10 (the window and the tray show them as 10 % … 100 %); they are steps of the base station, not calibrated luminance.
 
 </details>
 
 <details>
-<summary><strong>5. AI agent / contributor checklist — keep the classic window intact</strong></summary>
+<summary><strong>5. AI agent / contributor checklist — one settings window, seven themes</strong></summary>
 
 1. Read this README, [`CHANGELOG.md`](CHANGELOG.md), the [documentation index](docs/README.md) and [`go_animations/UPSTREAM.md`](go_animations/UPSTREAM.md), then the target module. Establish what the **current release** really contains (changelog, GitHub Releases) before changing documentation; `stable` on the Releases page is the older *GxOled Light* v0.4.0 build.
-2. Tags and release branches are immutable references: never delete, retag or force-push them (the release workflow refuses an existing tag). Keep experiments on a separate feature branch. **Do not edit or redesign** the classic Windows settings window merely to add a feature (the modern interface is in `gxoled_ui` and `modern_*.rs`).
-3. The classic window uses **GENERAL CONTROL**, **CLOCK GALLERY**, and **LIVE OLED / MONOCHROME**; it is not the experimental card-grid **OLED CONTROL CENTER** layout. The reference screenshot is [`docs/images/gxoled-advanced-main.png`](docs/images/gxoled-advanced-main.png).
+2. Tags and release branches are immutable references: never delete, retag or force-push them (the release workflow refuses an existing tag). Keep experiments on a separate feature branch. The settings window is the only one since v1.1.0 (`gxoled_ui` and `modern_*.rs`; the classic Win32 window was removed): a feature gets a card or a chip group on the page it belongs to, not a redesign of the window.
+3. Colours come from the theme palettes (`gxoled_ui/src/theme.rs`): every theme has the same roles, so use a role (`p.accent`, `p.text_dim` …) rather than a hard-coded colour; `every_theme_is_readable` checks the contrast of every theme, and the render tests draw every page in every theme.
 4. Preserve the Rust HID ownership model, 128 × 64 output dimensions, configuration compatibility, and licensing notices. Do not remove `go_animations/gxoled-animations.exe` while Rust embeds it.
 5. For changes to display or animations, run the Rust checks/tests/build and the applicable Go tests. Manually validate Win32 controls, tray behavior, live preview, reconnect, GIF timing, and the base station when hardware is available.
 6. Record validation honestly: **compiled**, **unit-tested**, and **verified on a physical base station** are different statuses. Prefer reproducible focused commits, explain UI deltas, and publish development previews separately from releases.
@@ -320,7 +327,7 @@ For direct USB permissions on Linux, review [`11-steelseries-arctis-nova.rules`]
 - **Gallery:** every README picture is made by `python3 tools/make_readme_images.py` from the application's own drawing code (`gxoled_ui/examples/readme_shots.rs` and the Go helper); see [`docs/images/gallery/README.md`](docs/images/gallery/README.md).
 - **Changelog:** `CHANGELOG.md` is the only place where a change is written in full. The *Changelogs* section below is generated from it, one collapsed block per version, and must not be edited by hand.
 - **Release page:** the GitHub release body is `release-notes/vX.Y.Z.md` — short descriptive headings only — plus one line with the commit, the SHA-256 and the verification status.
-- **Making a release:** bump the version (`Cargo.toml`, the six workspace entries of `Cargo.lock`, the `GxOled Advanced vX.Y.Z` label in `settings_window.rs`), update the changelog, the release notes, the download links in this README and run the sync script; push the work branch and wait for the *Build* workflow; then push `release/vX.Y.Z-advanced`. Details and the rules for tags and branches: [`docs/BRANCHES-AND-RELEASES.md`](docs/BRANCHES-AND-RELEASES.md).
+- **Making a release:** bump the version (`Cargo.toml` and the six workspace entries of `Cargo.lock`; the window's label follows the package version), update the changelog, the release notes, the download links in this README and run the sync script; push the work branch and wait for the *Build* workflow; then push `release/vX.Y.Z-advanced`. Details and the rules for tags and branches: [`docs/BRANCHES-AND-RELEASES.md`](docs/BRANCHES-AND-RELEASES.md).
 - **Known issues and what was never verified on hardware:** [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md).
 
 </details>
@@ -330,6 +337,28 @@ For direct USB permissions on Linux, review [`11-steelseries-arctis-nova.rules`]
 One collapsed block per version, newest first. The blocks are generated from [`CHANGELOG.md`](CHANGELOG.md) by `tools/sync_readme_changelog.py` — edit the changelog, not this section. The GitHub release pages only carry short headings.
 
 <!-- CHANGELOGS:START — generated from CHANGELOG.md by tools/sync_readme_changelog.py; do not edit by hand -->
+<details>
+<summary><b>v1.1.0</b> — five contributions by fraustiz (AMD GPU temperature, the visualizer follows the output that plays, the OLED at shut-down, Windows HID queries, a battery indicator), seven themes in the place of the classic window</summary>
+
+- **Merged: the five pull requests of [fraustiz](https://github.com/fraustiz)**, as his own commits (GitHub shows them as merged). Each was read line by line and checked against the code; his Go helper was rebuilt here and matched the build of his source; where noted it was extended. His tests, as his commits say: each on Windows 11 with an Arctis Nova Pro Wireless (0x12e0), #1 also on a Ryzen 9 7900X with a Radeon RX 9070 XT.
+  - **#1 — AMD GPU temperature.** The System Monitor read the GPU temperature only from NVIDIA's `nvml.dll`, so a Radeon showed `--` unless a sensor app ran. It now also reads the edge sensor of AMD's driver library (`atiadlxx.dll`, the ADL sensor log `ADL2_New_QueryPMLogData_Get`, no administrator rights), loaded from System32 only, once per run, and only when NVML gave no temperature; the first Radeon graphics card, else the integrated GPU's graphics block (`hwmon.rs`, tested: adapter choice, sensor parsing). Considered instead: the vendor-neutral temperature of `D3DKMTQueryAdapterInfo` (WDDM 2.7) — not taken: it could not be tested here and many drivers report 0.
+  - **#2 — the visualizer follows the output that plays.** With SteelSeries Sonar the visualizer stayed black: the loopback captured the default output (*Sonar - Gaming*), which stays silent while Sonar plays music on its *Media* output; and every mix format was read as stereo, while Sonar's outputs are 7.1 at 96 kHz. The capture now reads the mix format's channel count (front left and right), appends a packet flagged silent as zeros without reading it, moves to the loudest active output (peak meters) once the captured one has been silent for 1.5 s — looking at most once a second — and compensates with the captured output's own volume (`audio_visualizer_windows.go`; the logic without Windows code in `follow.go`, tested on every platform).
+  - **#3 — the OLED at shut-down, restart and log-off.** Windows sends `WM_QUERYENDSESSION` / `WM_ENDSESSION` to every top-level window; GxOled's left them to `DefWindowProc`, so Windows ended GxOled without its *When GxOled closes* action and the last frame stayed on the OLED of a base station that keeps its power. A hidden window on a thread of its own (`session.rs`) asks the main loop to quit and waits at most 4 s for the quit action; a cancelled shut-down changes nothing.
+  - **#4 — queries reach the collection that answers on Windows.** Windows opens the base station's two HID collections separately; the info collection refused the queries' report ID and the Nova Pro answers every query on its OLED collection, which was never read — `gxoled-cli probe` panicked, and the app's probe at start and reconnect failed silently, so the headset's state, the batteries and the volume were only known from what the base station sends by itself. Queries now go to the OLED collection when the collections are separate and the replies are read there; unsolicited events still come from the info collection; the Nova Elite keeps its info collection (not tested). `gxoled_lib`, tested with a reply captured from a base station.
+  - **#5 — battery indicator.** The headset's battery (top left) and the spare battery in the base station's slot (top right), drawn as and where the base station's own screen draws them — icons read pixel by pixel from macro photos of the stock screen; an odd gauge step is a checkered segment, a headset charging over its cable shows a bolt, nothing for a headset that is off or an empty slot — with one black pixel around each part, over every layer (`DrawDevice::set_overlay`): clocks, media, the visualizer, GIFs, animations, widgets; not while the screen is idle (`gxoled_draw/src/battery.rs`, `gxoled_app/src/battery.rs`, tested against the photos' pixels).
+- **Battery indicator, extended:** the modes are **Off** (default), **On change** for **2, 3, 4 or 5 s** (default 5; the pull request had 5 s), **When the headset is low** (2 of 8 steps or less, on its battery), **Always** (high burn-in risk: lit pixels in place). On the *Display* page a card with a hint on each mode and the four times (choosing a time chooses *On change*), in the tray one list of seven entries. The first reports after GxOled starts or the base station comes back are the state, not a change, so the indicator no longer pops up at every start and every USB reconnect; choosing *On change* or a time shows it once as a preview; a base station that goes away forgets the batteries. Both batteries are shown, as on the stock screen: the headset's is the one in use, the slot's the one that charges. While the headset part is up, the connection status icon in the same corner waits. Config: `battery_overlay`, `battery_overlay_secs`.
+- **Connection status icon:** with #4 the base station's answer arrives at every start, so the icon shows the real state from the start (before, *Always* and *When disconnected* could show "disconnected" with the headset on until it changed). The state is unknown until that first report after a start or a reconnect — no icon then — and the first report is not a change: *Notify* does not flash the icon at every start.
+- **Audio Visualizer — Audio source** (*Media* page, a new card): **Automatic** (default) is #2; **Manual** lists the outputs of the PC — *Windows default output* first, then every active output by its Windows name — and the visualizer listens to the chosen one only and never moves; while it is not connected the default output is captured and the list keeps the choice, marked *not connected*. A new choice restarts a running visualizer. The list is read on a short-lived thread of its own (COM in its own apartment, never on the window's thread) every 3 s while the Media page is on screen, never otherwise (`audio.rs`). The Go helper takes `--audio-output=auto|default|<endpoint ID>` (`output.go`, tested); an ID is matched among the active outputs by `wca.FindRenderDevice`, which reads the ID through the COM call itself, because go-wca's `GetId` reads the string even when the call failed. Cost of #2 for the record: at most one peak meter per output once a second, and only while the captured output is silent. Config: `audio_source`, `audio_output_id`, `audio_output_name` (an implausible ID in a hand-edited file is dropped).
+- **The classic settings window was removed:** `settings_window.rs` (1,631 lines), the *Settings window* card (*Modern* / *Classic*), the tray's *Settings window style* menu, `--classic-ui` / `--modern-ui`, the start-up safety net and its marker file `.modern-ui-pending`, the classic ids' tests. What the rest of GxOled still needed from it moved: the message pump, the tray-click hook, links, message boxes and the donation QR code to `shell.rs`; the profile list and profile files to `profile_files.rs` (its tests moved too). A failure of the settings window is still caught: the window is not used again in that session, a message says so once, and the tray keeps working. Settings files of older versions keep working (`ui_style` is ignored). The release workflow checks that the window's sources are there instead of looking for the classic window's markers.
+- **Themes** (*General → Theme*, where *Settings window* was): **Dark** (default), **Light**, **OLED Black**, **Arctic**, **Crimson**, **Violet**, **Sand** — a gallery of small pictures of the window in each theme's colours; a click switches at once and is saved (`theme`; `Light` / `Dark` of older files stay). The title bar (dark or light frame, caption colours on Windows 11) and the profile editor's text box follow the theme. Every palette has the same colour roles (`gxoled_ui/src/theme.rs`); a test checks that none is harder to read than Dark and Light (WCAG contrast of text, secondary text, hints and text on the accent), and the render tests draw every page in every theme. The slider's hover halo uses the theme's accent (it was always orange).
+- **About → Credits:** a *Contributors* list — fraustiz; also in the README.
+- **Clean-up:** code that became dead with the classic window (an information box, two `hide` functions, the dark-or-light palette helper); the three Linux-only dead-code warnings (`SetGoAnimation`, a tray menu's `title`, `approved_allows_start`; Windows uses them); `docs/images/gxoled-advanced-main.png`, the classic window's reference screenshot.
+- **README pictures** regenerated: the General page with the theme gallery, the Media page with the audio source, the Display page at the battery indicator, the Media page in the Arctic theme in Turkish with the list of outputs (instead of the Clock page in the light theme), and two OLED pictures of the battery indicator (over a clock, over an animation), also in the slideshow; the animation pictures were kept.
+- **Documentation:** `docs/MODERN-UI.md` (one window, the themes), `docs/KNOWN-ISSUES.md` (state of v1.1.0; the classic window's entries removed; audio source, battery indicator, AMD), `docs/WIDGETS.md`, `docs/BRANCHES-AND-RELEASES.md`, `docs/README.md`, `docs/GIF-STUDIO.md`, `docs/BRANDING.md`, the gallery's README, `go_animations/UPSTREAM.md`.
+- **Verification status (be precise):** Rust: compiled and unit-tested on Linux (`gxoled_app` 70, `gxoled_draw` 70, `gxoled_lib` 5, `gxoled_studio` 58, `gxoled_ui` 11 + 40 interaction tests — every page in every theme at the default size); the Windows code type-checked on Linux for `x86_64-pc-windows-gnu` and `x86_64-pc-windows-msvc` (warnings denied, with tests and examples) and built as a MinGW release EXE that embeds the new helper. The Windows-only tests — read here line by line, run only in CI for the commit named in the release notes — include the new ones: every theme tile sets its own theme, the list of outputs (the default first, a missing choice kept, the row limit), the audio source in the snapshot, the battery times and their chips, the chosen output restarts the visualizer, and the helper smoke test with all three kinds of `--audio-output`. Go: `gofmt`, `go vet` (Linux and Windows), `go mod tidy -diff`, `go test ./...` and `go test -race ./...` pass on Linux; the Windows helper was built three times (twice with `build-windows.sh`, once from scratch with `-a`) with identical bytes (sha256 `55f7e1a7…`, 4,894,720 bytes). Every page in all seven themes, the new cards in English and Turkish and every README picture were rendered and looked at. **Not verified on a physical PC / base station:** the merged release as a whole — the themes on a real desktop (title-bar colours included), the battery indicator with its times on the OLED, the connection icon after a start, *Automatic* with Sonar or Voicemeeter and *Manual* with real outputs, the end of a session, the HID queries and the AMD temperature in this build. fraustiz verified each of his pull requests on his own PC before the merge.
+
+</details>
+
 <details>
 <summary><b>v1.0.0</b> — first stable release: the clock gallery in a new order, new defaults, GIF Studio's trash can by Play / Pause, short credits, a README gallery of every screen</summary>
 
@@ -651,6 +680,6 @@ One collapsed block per version, newest first. The blocks are generated from [`C
 
 ## Credits & license
 
-This is an **unofficial** GPL-3.0 derivative, not an official SteelSeries product. Its core originates in **[JerwuQu/ggoled](https://github.com/JerwuQu/ggoled)**; the integrated animation algorithms come from **[pozitronik/steelclock-go](https://github.com/pozitronik/steelclock-go)**; the GIF Studio processing model follows **[D4rkTT/GGIF-Studio](https://github.com/D4rkTT/GGIF-Studio)** (MIT, independent Rust reimplementation). All names belong to their respective owners. See [`LICENSE`](LICENSE), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and upstream notices for redistribution obligations.
+This is an **unofficial** GPL-3.0 derivative, not an official SteelSeries product. Its core originates in **[JerwuQu/ggoled](https://github.com/JerwuQu/ggoled)**; code was contributed by **[fraustiz](https://github.com/fraustiz)** (v1.1.0); the integrated animation algorithms come from **[pozitronik/steelclock-go](https://github.com/pozitronik/steelclock-go)**; the GIF Studio processing model follows **[D4rkTT/GGIF-Studio](https://github.com/D4rkTT/GGIF-Studio)** (MIT, independent Rust reimplementation). All names belong to their respective owners. See [`LICENSE`](LICENSE), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and upstream notices for redistribution obligations.
 
 Project development has involved maintainer-led changes and AI-assisted coding/review. Contributions, bug reports and reproducible hardware findings are welcome.

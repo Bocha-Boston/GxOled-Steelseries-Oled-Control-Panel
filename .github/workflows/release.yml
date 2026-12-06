@@ -55,7 +55,7 @@ jobs:
             echo "::warning::The helper built on Windows differs from the committed one; the fresh build is embedded."
           fi
           mv -f rebuilt.exe gxoled-animations.exe
-      - name: Read version and verify the branch, the classic UI, the modern UI sources, the version label and the release notes
+      - name: Read version and verify the branch, the settings window sources and the release notes
         shell: pwsh
         run: |
           $manifest = Get-Content Cargo.toml -Raw
@@ -66,13 +66,10 @@ jobs:
           if ($env:GITHUB_REF_NAME -ne "release/v$version-advanced") {
             throw "Branch $env:GITHUB_REF_NAME does not match Cargo.toml version $version (expected release/v$version-advanced)"
           }
-          $ui = Get-Content gxoled_app/src/settings_window.rs -Raw
-          foreach ($marker in @('GENERAL CONTROL','CLOCK GALLERY','LIVE OLED','MONOCHROME',"GxOled Advanced v$version")) {
-            if (-not $ui.Contains($marker)) { throw "Protected UI marker missing: $marker" }
-          }
-          if ($ui.Contains('OLED CONTROL CENTER')) { throw 'Unwanted redesigned UI detected' }
-          foreach ($file in @('gxoled_app/src/modern_window.rs','gxoled_app/src/modern_ui.rs','gxoled_app/src/settings_ui.rs','gxoled_ui/Cargo.toml','THIRD_PARTY_NOTICES.md')) {
-            if (-not (Test-Path $file)) { throw "Missing modern UI file: $file" }
+          # The settings window (the only one since v1.1.0 removed the classic window). Its version label is the
+          # package version (`display_version`), which a regression test checks.
+          foreach ($file in @('gxoled_app/src/modern_window.rs','gxoled_app/src/modern_ui.rs','gxoled_app/src/settings_ui.rs','gxoled_app/src/shell.rs','gxoled_ui/Cargo.toml','THIRD_PARTY_NOTICES.md')) {
+            if (-not (Test-Path $file)) { throw "Missing settings window file: $file" }
           }
           if (-not (Test-Path go_animations/gxoled-animations.exe)) { throw 'Embedded Go renderer missing' }
           $notesFile = "release-notes/v$version.md"

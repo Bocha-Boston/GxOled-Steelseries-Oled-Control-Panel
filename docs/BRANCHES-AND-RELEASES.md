@@ -29,7 +29,7 @@ the three that may still be listed are in [`release-notes/`](../release-notes/);
 | `release/v<version>-advanced` | One per release; pushing it builds the Windows EXE (MSVC, `--locked`), records its SHA-256 and publishes the GitHub release (`.github/workflows/release.yml`, the only workflow that publishes; v1.0.0 removed the *Build* workflow's old tag-triggered release job). The workflow refuses to run when the branch name does not match the version in `Cargo.toml`, and refuses an existing release **or tag**. |
 | `release/v0.5.0-advanced` … `release/v0.9.0-advanced` | Source lines of the earlier releases (references; their releases are removed or being removed). |
 | `release/v0.5.3-beta`, `release/v0.5.3-beta.2` | Source of the two trial pre-releases (the beta workflow was retired with v0.5.3). |
-| `development/modern-ui-beta` | Working branch of the modern interface and everything after it (v0.5.3 – v1.0.0). Kept. |
+| `development/modern-ui-beta` | Working branch of the modern interface and everything after it (v0.5.3 – v1.1.0). Kept. |
 | `diagnostics/osd-frame-stamp`, `diagnostics/volume-osd-timing` | The frame-stamp tooling that measured the volume-screen delay for v0.5.2 (see [`VOLUME_OSD_HANDOFF.md`](VOLUME_OSD_HANDOFF.md)); not part of the product. The tags `diag-osd-stamp-*` mark its builds. |
 | `fix/media-overlay-and-version-v050` | Older fix branch, already contained in `main`. |
 | `automation/republish-exact-v0.5.0` | CI that rebuilds and replaces v0.5.0 from user-provided source. Do not re-run casually. |
@@ -38,9 +38,10 @@ the three that may still be listed are in [`release-notes/`](../release-notes/);
 
 ## How a release is made
 
-1. Change on a branch; keep the classic Win32 settings layout (only add controls, never redesign) — the modern interface lives in `gxoled_ui` and `modern_*.rs`.
-2. Bump `version` in the root `Cargo.toml`, the six workspace entries (`gxoled_app`, `gxoled_cli`, `gxoled_draw`, `gxoled_lib`, `gxoled_studio`, `gxoled_ui`) in `Cargo.lock` and the `GxOled Advanced vX.Y.Z` label in
-   `gxoled_app/src/settings_window.rs` (the release workflow checks all three).
+1. Change on a branch. The settings window lives in `gxoled_ui` (drawing, layout, themes) and `gxoled_app/src/modern_*.rs`
+   (the Windows host and the bridge to the application); v1.1.0 removed the classic Win32 window.
+2. Bump `version` in the root `Cargo.toml` and the six workspace entries (`gxoled_app`, `gxoled_cli`, `gxoled_draw`, `gxoled_lib`, `gxoled_studio`, `gxoled_ui`) in `Cargo.lock`
+   (`cargo … --locked` fails when they disagree). The window's version label is the package version; a test checks it.
 3. Add a `## GxOled Advanced vX.Y.Z — …` entry at the top of `CHANGELOG.md` (details, with a "Verification status (be precise)" bullet) and write
    `release-notes/vX.Y.Z.md`: **short, descriptive headings only** (at most 30 lines of at most 140 characters) — that file is the body of the
    GitHub release. Update the README (*New in this release*, the badge and the download links name the version). Then run
@@ -50,7 +51,7 @@ the three that may still be listed are in [`release-notes/`](../release-notes/);
 4. If the Go code changed, rebuild `go_animations/gxoled-animations.exe` with `go_animations/build-windows.sh` (Go 1.24.7)
    and commit it: CI fails unless it is byte-identical to the build of the source (the release embeds a fresh build).
    Push the work branch and wait for the *Build* workflow (unit tests on Linux, the Go helper, Windows MSVC build and tests).
-5. Push `release/vX.Y.Z-advanced`. The *Release* workflow checks the branch name, the version, the classic-UI markers and the notes file,
+5. Push `release/vX.Y.Z-advanced`. The *Release* workflow checks the branch name, the version, the settings window's sources and the notes file,
    runs `cargo check`, the unit tests and the release build, and creates tag `vX.Y.Z` with `GxOled.Advanced.vX.Y.Z.exe`,
    `SHA256SUMS.txt` (valid for `sha256sum -c`) and `THIRD_PARTY_NOTICES.md`. Fast-forward `main` to the released commit.
 6. State honestly what was compiled, what was unit-tested and what was verified on the DAC (the changelog entry does; the release notes link to it).

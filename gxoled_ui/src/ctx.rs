@@ -218,6 +218,58 @@ impl<'a> Ctx<'a> {
         self.focus_ring(id, r, 11.0);
     }
 
+    /// A theme of the General page (v1.1.0): a small picture of the window in that theme's colours, its name
+    /// below. `r` is the whole tile (picture + name), `preview_h` the picture's height.
+    pub fn theme_tile(&mut self, r: Rect, preview_h: f32, id: u32, name: &str, t: &'static Palette) {
+        let checked = self.checked(id);
+        let preview = Rect::new(r.x, r.y, r.w, preview_h);
+        let (border, width) = if checked {
+            (self.p.accent, 2.0)
+        } else if self.hovered(id) {
+            (self.p.ring, 1.5)
+        } else {
+            (self.p.card_border, 1.0)
+        };
+        self.sc.rect_border(preview, 12.0, t.shell, border, width);
+        // The window in miniature: sidebar with the selected page, content area with one card.
+        let s = preview.h / 70.0;
+        let inner = preview.inset(6.0 * s);
+        let side_w = (inner.w * 0.26).round();
+        let bar = |frac: f32| (side_w - 8.0 * s) * frac;
+        self.sc.rect(Rect::new(inner.x + 2.0 * s, inner.y + 4.0 * s, bar(1.0), 7.0 * s), 3.5 * s, t.accent);
+        self.sc.rect(Rect::new(inner.x + 2.0 * s, inner.y + 17.0 * s, bar(0.8), 4.0 * s), 2.0 * s, t.text_muted);
+        self.sc.rect(Rect::new(inner.x + 2.0 * s, inner.y + 26.0 * s, bar(0.65), 4.0 * s), 2.0 * s, t.text_muted);
+        let content = Rect::new(inner.x + side_w, inner.y, inner.w - side_w, inner.h);
+        self.sc.rect(content, 7.0 * s, t.content);
+        let card = content.inset(5.0 * s);
+        self.sc.rect_border(card, 6.0 * s, t.card, t.card_border, 1.0);
+        let pad = 7.0 * s;
+        self.sc.rect(Rect::new(card.x + pad, card.y + pad, card.w * 0.5, 5.0 * s), 2.5 * s, t.text);
+        self.sc.rect(Rect::new(card.x + pad, card.y + pad + 10.0 * s, card.w * 0.72, 4.0 * s), 2.0 * s, t.text_dim);
+        let row_h = 11.0 * s;
+        let row_y = card.bottom() - pad - row_h;
+        self.sc.rect_border(Rect::new(card.x + pad, row_y, card.w * 0.36, row_h), 4.0 * s, t.sel_bg, t.sel_border, 1.0);
+        let toggle = Rect::new(card.right() - pad - 20.0 * s, row_y, 20.0 * s, row_h);
+        self.sc.rect(toggle, row_h / 2.0, t.accent);
+        self.sc.circle(toggle.right() - row_h / 2.0, toggle.cy(), row_h * 0.32, "#ffffff");
+        // The name, with a check mark on the chosen theme.
+        let label_cy = preview.bottom() + (r.h - preview_h) / 2.0 + 1.0;
+        let (color, weight) = if checked { (self.p.text, 600) } else { (self.p.text_dim, 400) };
+        let name = self.fit(name, 14.5, weight, r.w - if checked { 24.0 } else { 4.0 });
+        let tw = self.eng.text_width(&name, 14.5, weight, 0.0);
+        if checked {
+            let icon = 15.0;
+            let x0 = r.cx() - (tw + icon + 6.0) / 2.0;
+            let accent = self.p.accent;
+            self.sc.icon("circle-check", x0, label_cy - icon / 2.0, icon, accent, 2.2);
+            self.sc.text_mid(x0 + icon + 6.0, label_cy, &name, &Text::new(14.5, weight, color));
+        } else {
+            self.sc.text_mid(r.cx(), label_cy, &name, &Text::new(14.5, weight, color).mid());
+        }
+        self.sc.hit(r, id, HitKind::Click, true);
+        self.focus_ring(id, preview, 12.0);
+    }
+
     pub fn toggle_switch(&mut self, x: f32, cy: f32, on: bool) {
         let (w, h) = (50.0, 27.0);
         let track = Rect::new(x, cy - h / 2.0, w, h);

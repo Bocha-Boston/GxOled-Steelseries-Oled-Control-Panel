@@ -8,6 +8,8 @@ import (
 	"log"
 	"runtime"
 	"sync"
+	"syscall"
+	"unsafe"
 
 	"github.com/go-ole/go-ole"
 	"github.com/moutend/go-wca/pkg/wca"
@@ -88,6 +90,55 @@ func GetDefaultRenderDevice(mmde *wca.IMMDeviceEnumerator) (*wca.IMMDevice, erro
 		return nil, fmt.Errorf("failed to get default audio device: %w", err)
 	}
 	return mmd, nil
+}
+
+// FindRenderDevice returns the active render (output) endpoint whose endpoint ID is id. GxOled (v1.1.0): the output
+// the user chose for the audio visualizer.
+func FindRenderDevice(mmde *wca.IMMDeviceEnumerator, id string) (*wca.IMMDevice, error) {
+	var dc *wca.IMMDeviceCollection
+	if err := mmde.EnumAudioEndpoints(wca.ERender, wca.DEVICE_STATE_ACTIVE, &dc); err != nil {
+		return nil, fmt.Errorf("failed to list the audio outputs: %w", err)
+	}
+	defer dc.Release()
+	var count uint32
+	if err := dc.GetCount(&count); err != nil {
+		return nil, fmt.Errorf("failed to count the audio outputs: %w", err)
+	}
+	for i := uint32(0); i < count && i < 64; i++ {
+		var mmd *wca.IMMDevice
+		if err := dc.Item(i, &mmd); err != nil {
+			continue
+		}
+		if EndpointID(mmd) == id {
+			return mmd, nil
+		}
+		mmd.Release()
+	}
+	return nil, errors.New("the chosen audio output is not connected")
+}
+
+// EndpointID is the endpoint ID of mmd (IMMDevice::GetId), "" when it cannot be read. GxOled: go-wca's GetId reads
+// the string even when the call failed.
+func EndpointID(mmd *wca.IMMDevice) string {
+	var str uintptr
+	hr, _, _ := syscall.SyscallN(mmd.VTable().GetId, uintptr(unsafe.Pointer(mmd)), uintptr(unsafe.Pointer(&str)))
+	if hr != 0 || str == 0 {
+		return ""
+	}
+	defer ole.CoTaskMemFree(str)
+	// A NUL-terminated UTF-16 string that COM allocated; endpoint IDs are about 55 characters.
+	chars := unsafe.Slice((*uint16)(comPointer(str)), 1024)
+	n := 0
+	for n < len(chars) && chars[n] != 0 {
+		n++
+	}
+	return syscall.UTF16ToString(chars[:n])
+}
+
+// comPointer turns the address of memory COM owns into a pointer, written so that `go vet` accepts it (the memory
+// is outside the Go heap, which is what makes the conversion safe).
+func comPointer(addr uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 }
 
 // SafeReleaseAudioEndpointVolume safely releases an IAudioEndpointVolume interface.

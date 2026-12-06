@@ -1,46 +1,26 @@
-//! Chooses between the classic Win32 settings window and the modern one.
+//! The application's one door to its settings window and profile editor (`modern_ui` / `modern_window`).
 //!
-//! The classic window is always created (it owns the tray hook and is the safety net); the modern window is
-//! created lazily the first time it is opened. Every function forwards to the classic window and, when it has
-//! anything to do, to the modern one, so the application code calls a single module.
-//!
-//! Falling back to classic is automatic: if the modern window cannot be created, panics inside its window
-//! procedure (see `modern_window::failed`), or a previous start never reached its first paint (crash guard), the
-//! style is switched back to Classic and saved.
+//! v1.1.0 removed the classic Win32 window, which used to be the fallback. A panic inside the interface still
+//! never takes the application down: it is caught, the window is not used again in this session, the user is told
+//! once, and the tray menu keeps working. The message pump, the tray-click hook, links and message boxes live in
+//! `shell`.
 
 use std::{
-    panic::{catch_unwind, AssertUnwindSafe},
-    sync::{
-        atomic::{AtomicBool, AtomicU8, Ordering},
-        mpsc::Sender,
-        OnceLock,
-    },
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::atomic::{AtomicBool, Ordering},
+    sync::mpsc::Sender,
 };
 
 use gxoled_lib::Bitmap;
 
-use super::{
-    modern_ui, settings_window as classic, Config, ConfigLanguage, ConfigTheme, ConfigUiMode, ConfigUiStyle, MenuEvent,
-};
+use super::{Config, ConfigLanguage, ConfigTheme, ConfigUiMode, MenuEvent, modern_ui, shell};
 
-static STYLE: AtomicU8 = AtomicU8::new(0);
-static FAILURE_HANDLED: AtomicBool = AtomicBool::new(false);
-static TX: OnceLock<Sender<MenuEvent>> = OnceLock::new();
+static FAILURE_REPORTED: AtomicBool = AtomicBool::new(false);
+static TURKISH: AtomicBool = AtomicBool::new(false);
 
-const MODERN: u8 = 0;
-const CLASSIC: u8 = 1;
-
-fn style() -> ConfigUiStyle {
-    if STYLE.load(Ordering::Relaxed) == MODERN { ConfigUiStyle::Modern } else { ConfigUiStyle::Classic }
-}
-
-fn store_style(s: ConfigUiStyle) {
-    STYLE.store(if s == ConfigUiStyle::Modern { MODERN } else { CLASSIC }, Ordering::Relaxed);
-}
-
-/// Run code of the modern interface that is called from the main loop (not from a window procedure, which has its
-/// own guard). A panic there must never take the whole application down: it marks the modern UI as failed, after
-/// which it is no longer touched and `poll` switches to the classic window. `None` = skipped or panicked.
+/// Run code of the interface that is called from the main loop (not from a window procedure, which has its own
+/// guard). A panic there marks the interface as failed, after which it is no longer touched. `None` = skipped or
+/// panicked.
 fn guarded<R>(f: impl FnOnce() -> R) -> Option<R> {
     if modern_ui::failed() {
         return None;
@@ -54,123 +34,84 @@ fn guarded<R>(f: impl FnOnce() -> R) -> Option<R> {
     }
 }
 
-pub fn create(tx: Sender<MenuEvent>, config: &Config) -> Result<(), String> {
-    let _ = TX.set(tx.clone());
-    store_style(config.ui_style);
-    guarded(|| modern_ui::init(tx.clone(), config));
-    classic::create(tx)
+/// Tell the user once that the settings window cannot be used in this session.
+fn report_failure(detail: &str) {
+    if FAILURE_REPORTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    eprintln!("GxOled settings window failed: {detail}");
+    let message = if TURKISH.load(Ordering::Relaxed) {
+        format!("Ayar penceresi bu oturumda açılamıyor ({detail}).\n\nTepsi menüsü çalışmaya devam ediyor. Tekrar denemek için GxOled'i yeniden başlatın.")
+    } else {
+        format!("The settings window cannot be used in this session ({detail}).\n\nThe tray menu keeps working. Restart GxOled to try again.")
+    };
+    shell::error_box("GxOled", &message);
 }
 
-/// True if the previous modern-UI start never reached its first paint; the caller then switches to classic.
-pub fn previous_start_failed() -> bool {
-    modern_ui::take_crash_guard()
+pub fn create(tx: Sender<MenuEvent>, config: &Config) {
+    shell::set_sender(tx.clone());
+    TURKISH.store(config.language == ConfigLanguage::Turkish, Ordering::Relaxed);
+    guarded(|| modern_ui::init(tx, config));
 }
 
 pub fn open() {
-    if style() == ConfigUiStyle::Classic {
-        classic::open();
-        return;
-    }
     match guarded(modern_ui::open) {
         Some(Ok(())) => {}
-        Some(Err(err)) => {
-            eprintln!("GxOled modern settings failed: {err}; falling back to the classic window");
-            fall_back();
-            classic::open();
-        }
-        None => {
-            fall_back();
-            classic::open();
-        }
+        Some(Err(err)) => report_failure(&err),
+        None => report_failure("the interface stopped working"),
     }
-}
-
-/// The modern window cannot be used any more: remember Classic (the main loop persists it).
-fn fall_back() {
-    store_style(ConfigUiStyle::Classic);
-    if let Some(tx) = TX.get() {
-        let _ = tx.send(MenuEvent::SetUiStyle(ConfigUiStyle::Classic));
-    }
-}
-
-/// Switch the visible style. The main loop calls this after saving the new `ui_style`; the window of the new
-/// style is shown so the effect of the choice is visible at once.
-pub fn set_style(new: ConfigUiStyle) {
-    // Choosing the style that is already showing must not hide the window and bring it back.
-    if new == style() && ui_active() {
-        return;
-    }
-    let new = if new == ConfigUiStyle::Modern && modern_ui::failed() {
-        // A modern window already failed in this session; do not trust it again until the app restarts.
-        rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Info)
-            .set_title("GxOled")
-            .set_description(
-                "The modern interface stopped working in this session. Restart GxOled to try it again.\n\nModern arayüz bu oturumda çalışmayı durdurdu. Tekrar denemek için GxOled'i yeniden başlatın.",
-            )
-            .show();
-        fall_back();
-        ConfigUiStyle::Classic
-    } else {
-        new
-    };
-    store_style(new);
-    classic::hide();
-    // Not through `guarded`: after a failure that is skipped, and a modern window that is still on screen would
-    // then stay next to the classic one. Hiding it is harmless, and a panic here is only caught.
-    let _ = catch_unwind(AssertUnwindSafe(modern_ui::hide));
-    open();
 }
 
 pub fn sync(config: &Config) {
-    classic::sync(config);
     guarded(|| modern_ui::sync(config));
 }
 
-/// Like `sync`, but sets every control of the classic window again, also when the settings did not change.
-pub fn resync(config: &Config) {
-    classic::invalidate_sync();
-    sync(config);
-}
-
 pub fn localize(language: ConfigLanguage) {
-    classic::localize(language);
+    TURKISH.store(language == ConfigLanguage::Turkish, Ordering::Relaxed);
     guarded(|| modern_ui::localize(language));
 }
 
 pub fn set_theme(theme: ConfigTheme) {
-    classic::set_theme(theme);
     guarded(|| modern_ui::set_theme(theme));
 }
 
 pub fn set_tray_mode(mode: ConfigUiMode) {
-    classic::set_tray_mode(mode);
+    shell::set_tray_mode(mode);
 }
 
 pub fn install_tray_hook(mode: ConfigUiMode) {
-    classic::install_tray_hook(mode);
+    shell::install_tray_hook(mode);
 }
 
-/// Where the modern window reads the OLED frame while Windows moves or sizes it (the main loop waits then).
+/// Where the settings window reads the OLED frame while Windows moves or sizes it (the main loop waits then).
 pub fn set_frame_tap(tap: gxoled_draw::FrameTap) {
     modern_ui::set_frame_tap(tap);
 }
 
-/// Show a 128x64 frame in the OLED mirror of both windows. `live`: it is what the base station is really showing.
+/// Show a 128x64 frame in the OLED mirror. `live`: it is what the base station is really showing.
 pub fn preview(bitmap: &Bitmap, live: bool) {
-    classic::preview(bitmap);
     guarded(|| modern_ui::preview(bitmap, live));
 }
 
-/// `true` while any settings or profile-editor window (classic or modern) is on screen. The application only
-/// computes the OLED mirror, and only polls quickly, while this is true.
+/// `true` while the settings window or the profile editor is on screen. The application only computes the OLED
+/// mirror, and only polls quickly, while this is true.
 pub fn ui_active() -> bool {
-    classic::any_visible() || guarded(modern_ui::any_visible).unwrap_or(false)
+    guarded(modern_ui::any_visible).unwrap_or(false)
 }
 
-/// `true` while the modern settings window shows the GIF Studio page (the classic window has no editor).
+/// `true` while the settings window shows the GIF Studio page.
 pub fn studio_page_visible() -> bool {
     guarded(modern_ui::studio_page_visible).unwrap_or(false)
+}
+
+/// `true` while the settings window shows the Media page.
+pub fn media_page_visible() -> bool {
+    guarded(modern_ui::media_page_visible).unwrap_or(false)
+}
+
+/// The outputs the audio visualizer can listen to (Media page).
+pub fn set_audio_outputs(outputs: Vec<super::audio::OutputInfo>) {
+    guarded(|| modern_ui::set_audio_outputs(outputs));
 }
 
 pub fn set_studio_state(state: gxoled_ui::model::StudioModel) {
@@ -185,16 +126,15 @@ pub fn set_connected(connected: bool) {
     guarded(|| modern_ui::set_connected(connected));
 }
 
-/// Name of the connected base station for the header of the modern window.
+/// Name of the connected base station for the header of the settings window.
 pub fn set_device_name(name: &str) {
     guarded(|| modern_ui::set_device_name(name));
 }
 
-/// Pump window messages for every window of this thread (classic and modern alike) and notice a modern-window failure.
+/// Pump the window messages of this thread and notice a failure of the interface (reported once).
 pub fn poll() {
-    classic::poll();
-    if modern_ui::failed() && !FAILURE_HANDLED.swap(true, Ordering::Relaxed) {
-        eprintln!("GxOled modern settings window failed; switching to the classic window");
-        fall_back();
+    shell::pump();
+    if modern_ui::failed() {
+        report_failure("the interface stopped working");
     }
 }

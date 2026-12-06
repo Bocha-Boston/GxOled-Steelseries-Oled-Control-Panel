@@ -439,6 +439,21 @@ mod tests {
         assert_eq!(name_of(NEW_PROFILE).as_deref(), Some(NEW_PROFILE_NAME));
     }
 
+    /// Moved from the classic settings window's tests (v1.1.0).
+    #[test]
+    fn layered_profiles_are_accepted_and_capture_types_paths_and_too_many_widgets_are_not() {
+        let w = |ty: &str, extra: &str| format!(r#"{{"type":"{ty}","position":{{"x":0,"y":0,"w":128,"h":64}}{extra}}}"#);
+        let p = |widgets: Vec<String>| format!(r#"{{"refresh_rate_ms":33,"display":{{"width":128,"height":64}},"widgets":[{}]}}"#, widgets.join(","));
+        assert_eq!(validate(&p(vec![w("game_of_life", ""), w("hacker_code", r#","text":{"font":"3x5"}"#)])), Ok(GoAnimation::GameOfLife));
+        assert!(validate(&p(vec![w("matrix", ""), w("screen_mirror", "")])).is_err());
+        assert!(validate(&p(vec![w("audio_visualizer", "")])).is_err());
+        assert!(validate(&p((0..9).map(|_| w("matrix", "")).collect())).is_err());
+        let unc = w("hacker_code", r#","text":{"font":"\\\\host\\share\\x.ttf"}"#);
+        assert!(validate(&p(vec![unc])).unwrap_err().contains("font name"));
+        assert!(validate(&p(vec![w("hacker_code", r#","text":{"font":"C:/x.ttf"}"#)])).is_err());
+        assert!(validate(&p(vec![w("hacker_code", r#","text":{"font":"consolas"}"#)])).is_ok());
+    }
+
     #[test]
     fn the_rules_of_the_helper() {
         assert!(validate(&profile(vec![w("clock"), w("gx_snow")])).is_ok());

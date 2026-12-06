@@ -35,7 +35,7 @@ GIF again — it stops if it plays on the OLED — and puts the sample back, pau
 4. **Save project…** keeps the settings, **Export GIF…** writes the finished two-colour animation.
 
 Settings are stored in `config.toml` (`[animation_settings]`) and apply to the GIF you start next, also from the tray
-menu or the classic window.
+menu.
 
 ## Settings
 

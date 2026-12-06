@@ -5,7 +5,7 @@
 #![cfg(target_os = "windows")]
 
 use crate::{
-    Config, GoAnimation, go_bridge, native, webcam,
+    Config, ConfigAudioSource, GoAnimation, go_bridge, native, webcam,
     widgets::{CalculatorSettings, MonitorSettings, ScreenMirrorSettings, WebcamSettings, WidgetKind},
 };
 use gxoled_draw::LiveFrame;
@@ -41,8 +41,8 @@ pub fn frame_channel() -> (FrameTx, Receiver<Arc<Bitmap>>, LiveFrame) {
 pub enum Source {
     /// Animations page: a built-in SteelClock animation or a custom profile file.
     Animation(GoAnimation, Option<String>),
-    /// Media page: the audio visualizer while media plays.
-    Visualizer,
+    /// Media page: the audio visualizer while media plays, listening to that output.
+    Visualizer(AudioOutput),
     /// Widgets page.
     ScreenMirror(ScreenMirrorSettings),
     Webcam(WebcamSettings),
@@ -54,12 +54,42 @@ pub enum Source {
     Volume(bool),
 }
 
+/// The output the visualizer listens to (Media page, v1.1.0), as the helper's `--audio-output` takes it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum AudioOutput {
+    /// The output that plays: the helper follows the sound (pull request #2 by fraustiz).
+    Automatic,
+    /// The default output of Windows, never another one.
+    Default,
+    /// One output, by its endpoint ID (the default one while it is not connected).
+    Device(String),
+}
+
+impl AudioOutput {
+    pub fn of(config: &Config) -> AudioOutput {
+        match (config.audio_source, &config.audio_output_id) {
+            (ConfigAudioSource::Automatic, _) => AudioOutput::Automatic,
+            (ConfigAudioSource::Manual, None) => AudioOutput::Default,
+            (ConfigAudioSource::Manual, Some(id)) => AudioOutput::Device(id.clone()),
+        }
+    }
+
+    /// The value of the helper's `--audio-output`.
+    pub fn arg(&self) -> &str {
+        match self {
+            AudioOutput::Automatic => "auto",
+            AudioOutput::Default => "default",
+            AudioOutput::Device(id) => id,
+        }
+    }
+}
+
 impl Source {
     /// Short name for messages.
     pub fn title(&self, turkish: bool) -> &'static str {
         match self {
             Source::Animation(..) => if turkish { "Animasyon" } else { "Animation" },
-            Source::Visualizer => if turkish { "Ses görselleştirici" } else { "Audio visualizer" },
+            Source::Visualizer(_) => if turkish { "Ses görselleştirici" } else { "Audio visualizer" },
             Source::ScreenMirror(_) => if turkish { "Ekran yansıtma" } else { "Screen Mirror" },
             Source::Webcam(_) => if turkish { "Webcam yansıtma" } else { "Webcam Mirror" },
             Source::Monitor(_) => if turkish { "Sistem monitörü" } else { "System Monitor" },
@@ -70,7 +100,7 @@ impl Source {
 
     /// A source of the Widgets page.
     pub fn is_widget(&self) -> bool {
-        !matches!(self, Source::Animation(..) | Source::Visualizer)
+        !matches!(self, Source::Animation(..) | Source::Visualizer(_))
     }
 }
 
@@ -92,7 +122,7 @@ pub fn desired(config: &Config, visualizer: bool) -> Option<Source> {
     if let Some(animation) = config.go_animation {
         return Some(Source::Animation(animation, config.go_profile_filename.clone()));
     }
-    (visualizer && !config.animation_playing).then_some(Source::Visualizer)
+    (visualizer && !config.animation_playing).then(|| Source::Visualizer(AudioOutput::of(config)))
 }
 
 /// A running source.
@@ -116,7 +146,7 @@ impl Feed {
             Source::Animation(animation, file) => {
                 go_bridge::Runner::start(animation.arg(), file.as_deref()).map(Feed::Go).map_err(transient)
             }
-            Source::Visualizer => go_bridge::Runner::start("visualizer", None).map(Feed::Go).map_err(transient),
+            Source::Visualizer(output) => go_bridge::Runner::start_visualizer(output.arg()).map(Feed::Go).map_err(transient),
             Source::ScreenMirror(settings) => {
                 go_bridge::Runner::start_with_profile("screenmirror", &settings.profile_json()).map(Feed::Go).map_err(transient)
             }
@@ -171,7 +201,7 @@ mod tests {
     fn one_source_owns_the_screen_in_a_fixed_order() {
         let mut c = Config::default();
         assert_eq!(desired(&c, false), None);
-        assert_eq!(desired(&c, true), Some(Source::Visualizer), "media plays: the visualizer");
+        assert_eq!(desired(&c, true), Some(Source::Visualizer(AudioOutput::Automatic)), "media plays: the visualizer");
         c.animation_playing = true;
         assert_eq!(desired(&c, true), None, "a playing GIF is never interrupted");
         c.animation_playing = false;
@@ -196,7 +226,24 @@ mod tests {
         c.widget = Some(WidgetKind::Volume);
         assert_eq!(desired(&c, true), Some(Source::Volume(true)), "the volume screen follows the language");
         assert!(Source::Volume(false).is_widget() && Source::Monitor(c.monitor).is_widget());
-        assert!(!Source::Visualizer.is_widget() && !Source::Animation(GoAnimation::Fire, None).is_widget());
+        assert!(!Source::Visualizer(AudioOutput::Automatic).is_widget() && !Source::Animation(GoAnimation::Fire, None).is_widget());
+    }
+
+    #[test]
+    fn the_chosen_output_is_part_of_the_visualizer_source() {
+        let mut c = Config::default();
+        let automatic = desired(&c, true);
+        assert_eq!(automatic, Some(Source::Visualizer(AudioOutput::Automatic)), "Automatic is the default");
+        c.audio_source = ConfigAudioSource::Manual;
+        assert_eq!(desired(&c, true), Some(Source::Visualizer(AudioOutput::Default)), "Manual without an output: Windows' default");
+        c.audio_output_id = Some("{0.0.0.00000000}.{5f1c4a8e-1d2b-4c3a-9e7f-0123456789ab}".into());
+        let device = desired(&c, true);
+        assert_ne!(device, automatic, "a new choice restarts a running visualizer");
+        assert_eq!(AudioOutput::of(&c).arg(), "{0.0.0.00000000}.{5f1c4a8e-1d2b-4c3a-9e7f-0123456789ab}");
+        assert_eq!(AudioOutput::Automatic.arg(), "auto");
+        assert_eq!(AudioOutput::Default.arg(), "default");
+        c.audio_source = ConfigAudioSource::Automatic;
+        assert_eq!(desired(&c, true), automatic, "Automatic ignores a remembered output");
     }
 
     #[test]

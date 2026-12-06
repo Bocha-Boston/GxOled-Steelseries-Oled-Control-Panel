@@ -42,7 +42,10 @@ https://github.com/pozitronik/steelclock-go (GPL-3.0, the same licence as GxOled
   appends a packet flagged `AUDCLNT_BUFFERFLAGS_SILENT` as zeros without reading it, compensates with the captured
   output's own volume, and moves to the loudest active output (peak meters) when the captured one stays silent for
   1.5 s, since Sonar, Voicemeeter or a per-app output can leave the default output silent while music plays. The logic
-  without Windows code is in GxOled's `follow.go` with its tests (`follow_test.go`).
+  without Windows code is in GxOled's `follow.go` with its tests (`follow_test.go`). (Contributed by fraustiz, pull
+  request #2, released in v1.1.0.) v1.1.0 also lets the user choose the output (`--audio-output`, GxOled's
+  `output.go`): `auto` follows the sound as above, `default` stays on the default output, an endpoint ID captures that
+  output (`wca.FindRenderDevice`), the default one while it is not connected, and never follows.
 - GxOled's own code: `internal/widget/gxeffects` and its profiles `gx_*.json` — v0.8.0: Fire `gx_fire`, Snowfall
   `gx_snow`, Pong `gx_pong`, Bounce `gx_bounce` (`gxeffects.go`); v0.9.0: Fireworks `gx_fireworks`, Rain `gx_rain`,
   Aquarium `gx_aquarium`, Lava Lamp `gx_lava`, Plasma `gx_plasma`, 3D Wireframe `gx_wireframe` (`scenes.go`) and the

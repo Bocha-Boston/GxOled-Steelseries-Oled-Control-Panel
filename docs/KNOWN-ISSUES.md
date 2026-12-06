@@ -1,15 +1,15 @@
 # Known issues and limits
 
-*State of v1.0.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0, v0.8.0, v0.9.0 and
-v1.0.0 added to the list, and limits a user can run into.
+*State of v1.1.0.* This page lists what the v0.6.2 audit found and did **not** fix, what v0.7.0, v0.8.0, v0.9.0, v1.0.0
+and v1.1.0 added to the list, and limits a user can run into. (v1.1.0 removed the classic settings window, and with it
+the entries about that window.)
 What *was* fixed is in [`../CHANGELOG.md`](../CHANGELOG.md). Nothing here was tested on a real PC with a base station:
 see [Not verified](#not-verified-on-real-hardware) at the end.
 
 **Türkçe özet:** v0.6.2 öncesindeki derin denetimde bulunan sorunların büyük kısmı giderildi (ayrıntı: `CHANGELOG.md`).
 Bu sayfa **giderilmeyenleri** ve kullanıcıyı etkileyebilecek sınırları listeler. En önemlileri: özel Go animasyon
 profillerinde aşırı değerler yardımcı programı çökertebilir (artık fark edilip kapatılıyor, ama doğrulayıcı değerleri
-hâlâ denetlemiyor); klasik pencere yüksek DPI'da küçük kalır (varsayılan modern pencerede sorun yok); Casio 12 saat
-kipinde AM/PM işareti yok; GIF Studio çok büyük kaynaklarda ince çizgileri örnekleme hatasıyla bozabilir. Hiçbir şey
+hâlâ denetlemiyor); Casio 12 saat kipinde AM/PM işareti yok; GIF Studio çok büyük kaynaklarda ince çizgileri örnekleme hatasıyla bozabilir. Hiçbir şey
 gerçek bir baz istasyonunda denenmedi. v0.7.0: Windows ile başlat sorunu giderildi; gömülü Go yardımcısının kaynaktan
 derlendiği artık CI'da bayt bayt doğrulanıyor. Eklentiler (ekran / webcam yansıtma) ve ses görselleştirici gerçek bir
 masaüstünde, kamerada ve müzikle denenmedi; derlemeden eklenti yükleyen bir eklenti sistemi yok (`docs/WIDGETS.md`).
@@ -19,7 +19,10 @@ HWMonitor desteklenmez; VLC 3 ilerleme bildirmez; OLED_Customizer'ın `widget_89
 JSON'ları yoktur. v0.8.0'ın hiçbir yeniliği gerçek bir baz istasyonunda denenmedi. v0.9.0: CPU sıcaklığı artık MSI
 Afterburner ve Core Temp'ten de okunur; sensör uygulaması yoksa yine `--` görünür. Pencere sürüklenirken OLED ve
 pencerenin OLED aynası akmaya devam eder; saat, medya ve bağlantı denetimi ise sürükleme bitene kadar bekler.
-v0.9.0'ın yenilikleri de gerçek bir baz istasyonunda denenmedi.
+v0.9.0'ın yenilikleri de gerçek bir baz istasyonunda denenmedi. v1.1.0: klasik ayar penceresi kaldırıldı (onunla ilgili
+maddeler de). fraustiz'in beş katkısı (AMD GPU sıcaklığı, görselleştiricinin çalan çıkışı izlemesi, kapanışta OLED,
+Windows'ta HID sorguları, pil göstergesi) katkı sahibinin kendi donanımında denenmiş; birleştirilmiş v1.1.0 kodu, yeni
+temalar ve elle ses çıkışı seçimi burada gerçek donanımda denenmedi.
 
 ## How this list was made
 
@@ -46,14 +49,12 @@ quality only.
   (bounds checks and a `recover`; the upstream packages must stay byte-identical).
 - **Imported profiles are stored pretty-printed.** The 64 KiB limit is checked on the text as imported; a minified
   ~48 KB profile can grow past 64 KiB when stored and is then refused by the helper (it shows up as the helper message above).
-- **The classic settings window is not DPI-aware.** It is a fixed 1050 × 710 px window with an 18 px font; at 150 – 200 %
-  scaling it looks small (`WM_DPICHANGED` is ignored on purpose). The modern window — the default — scales correctly.
-- **Profile files need ASCII names.** Only `[A-Za-z0-9._-]`, at most 120 characters, are listed (`settings_window.rs`
-  ~345). A hand-placed `Benim profilim.json` in the profile folder is silently ignored.
+- **Profile files need ASCII names.** Only `[A-Za-z0-9._-]`, at most 120 characters, are listed
+  (`profile_files.rs`, `listed_name`). A hand-placed `Benim profilim.json` in the profile folder is silently ignored.
 - **Casio clock, 12-hour mode: no AM/PM marker** (`gxoled_draw/src/casio.rs`), so `01:05` is ambiguous.
-- **Command-line and config switches.** `--classic-ui` / `--modern-ui` are read after the single-instance check, so on an
-  already running GxOled they are ignored (use the tray menu). A hand-written `[font]` table in `config.toml` needs both
-  `path` and `size`; otherwise the file cannot be read and is copied to `config.toml.bad` (v0.6.2) before defaults are used.
+- **Hand-edited settings.** A hand-written `[font]` table in `config.toml` needs both `path` and `size`; otherwise the
+  file cannot be read and is copied to `config.toml.bad` (v0.6.2) before defaults are used. (`--classic-ui` /
+  `--modern-ui` and the key `ui_style` mean nothing since v1.1.0 and are ignored.)
 - **Environment checks overwrite a saved setting.** When the OS reports that it cannot supply idle time (GNOME/X11
   without D-Bus), *Screensaver when idle* is set to off and the next save keeps it off (`main.rs`, tray set-up). *Show
   media* is no longer touched (v1.0.0): without media information its tray entry is only greyed out, and on Windows a
@@ -71,47 +72,25 @@ quality only.
   main loop waits. Since v0.9.0 the render thread draws the frames of animations and widgets itself, so the OLED keeps
   moving, and the modern window's OLED mirror is refreshed from a timer while it is dragged or sized; what still waits
   until the loop runs again: a change of the clock's burn-in position, the media screen's track change, hot-plug
-  handling, the classic window's mirror, and the watchdog that restarts a stopped source. Shut-down, restart and log-off
+  handling, and the watchdog that restarts a stopped source. Shut-down, restart and log-off
   (`WM_ENDSESSION`) quit GxOled with its *when GxOled closes* action (`session.rs`); the end of the session waits at
   most 4 seconds for it, so if a window loop holds the main loop that long, the last frame can still stay on the OLED.
   `taskkill` without `/F` only closes (hides) a visible settings window; GxOled keeps running.
 
-## Classic settings window (Windows)
-
-- **A fast double-click on a button acts twice** (`BN_DOUBLECLICKED` is not filtered): *Delete* removes the profile and then
-  reports that built-in profiles cannot be deleted, *Add GIF* / *Import* can open two dialogs, *Start / Stop GIF* toggles back.
-- **Profile lists are loaded when a window is created** and refreshed only after that window's own actions. Delete or import in
-  one window, switch the style, and the other window can still list the deleted file; *Use selected* would then start a missing
-  profile and *Edit → Save* would recreate it from the default template.
-- **Dialogs are not modal** (`MessageBoxW(NULL, …)`, file dialogs without an owner): a second click nests another dialog.
-- **Light theme:** labels, radio buttons and check boxes get grey button-face boxes on the white panels.
-- **Mixed English / Turkish.** The quit, screen-shift, burn-in and status-icon radios, the OLED panel captions, "Light" / "Dark"
-  and the validation errors are English-only; two captions point to *General → Settings window*, which exists only in the modern
-  window; the text of the creation dialog ("Future editing tools will live here") is stale; ids 711 / 715 / 717 are dead.
-- **AltGr counts as Ctrl** in the shortcuts of both windows (Turkish-Q: AltGr + A / S selects all / saves, then the posted
-  character replaces the selection with "æ" / inserts "ß").
-- **Selection jumps** to the first row after *Delete* or after saving a built-in profile; a double-click in the list does
-  not mean *Use selected* (it does in the modern window).
-- **Check boxes can disagree with the settings:** *Start with Windows*, *Screensaver* and *Show media* are auto-check boxes. If the
-  main loop rejects the change, the box stays in the wrong state until the next real change.
-- **Keyboard:** no `IsDialogMessage`, so Tab does not move between controls and there is no focus rectangle; the mouse wheel
-  over the brightness slider is swallowed. The profile editor shares the window procedure, so resizing it re-lays-out the
-  settings window and the wheel scrolls the settings page.
-- **Profile editor:** opening another profile replaces unsaved text without asking; *Reset* on a custom profile overwrites the
-  file; *Format* can push a profile past 64 KiB (the editor counts UTF-16 units, the validator UTF-8 bytes). If the first
-  creation of the editor window fails, every retry says "Unable to register editor window".
-- **Possible flicker** in the classic OLED preview (drawn straight to the window DC) — unverified.
-
-## Modern settings window
+## Settings window
 
 - **Small screens:** at 150 % scaling or more on a 1366 × 768 display the minimum size (800 × 538 logical px) is larger than the
   work area.
 - **Editor text box** can flash light colours in dark mode while a modal file dialog is open (`WM_CTLCOLORSTATIC`).
 - **Re-entrancy:** `ReleaseCapture()` delivers the click synchronously, so modal dialogs run *inside* it. It works, but code
-  placed after it must not assume queued events. If a modal closure panicked, the busy flag would stay set (the fall-back to
-  the classic window masks that).
+  placed after it must not assume queued events. If a modal closure panicked, the busy flag would stay set (the failure
+  guard then stops using the window for the session, so it does not matter).
+- **AltGr counts as Ctrl** in the profile editor's shortcuts (Turkish-Q: AltGr + A / S selects all / saves, then the
+  posted character replaces the selection with "æ" / inserts "ß").
 - **Contrast.** Muted text on dark cards is 3.6 : 1, accent text on white and the light-theme green pill are 2.86 : 1, the
   error colour on white is 3.76 : 1 and the hover of the primary button 2.56 : 1 — below WCAG AA (4.5 : 1) in places.
+  The five themes of v1.1.0 are at least as readable as Dark and Light (a test checks it), not more; their icon tiles keep
+  the colours of the dark or the light theme.
 - **Slider keys.** With a slider focused, Home / End / PageUp / PageDown scroll the page. Sliders with a range above 100 move by
   2 (speed by 4) per key press, so odd values — and odd frame numbers of the trim sliders on GIFs over 101 frames — cannot be
   reached with the keyboard.
@@ -195,17 +174,19 @@ quality only.
 
 - **The visualizer follows the media session, not the sound.** It shows while Windows reports a media session as
   *playing* (as *Show media metadata* does). Sound without such a session (games, calls, some players) shows no
-  visualizer; a paused player that keeps the session "playing" keeps it on. The capture starts on the default output
-  device and moves to the loudest output that plays when the default one stays silent for 1.5 seconds; while two
-  outputs play at once (e.g. Sonar's *Media* and the headset it mixes into), either can be the one shown.
+  visualizer; a paused player that keeps the session "playing" keeps it on. With *Media → Audio source → Automatic*
+  (the default) the capture starts on the default output device and moves to the loudest output that plays when the
+  captured one stays silent for 1.5 seconds; while two outputs play at once (e.g. Sonar's *Media* and the headset it
+  mixes into), either can be the one shown. *Manual* (v1.1.0) listens to the chosen output only; while it is not
+  connected the default output is captured, and the list shows the choice as *not connected*. The list is read again
+  every 3 seconds while the Media page is on screen, not while it is closed. Linux captures through PulseAudio /
+  PipeWire and ignores the choice.
 - **Webcam Mirror:** cameras are chosen by number (1 – 3 in Windows' order), without their names; the rate is fixed at
   15 pictures per second; the conversion to RGB32 is done by Media Foundation in software, which costs some CPU on large
   camera modes (GxOled does not pick a smaller mode). A camera that is already used exclusively by another program, or
   blocked by Windows' camera privacy setting, cannot be opened (one message, back to the clock).
 - **Screen Mirror** uses GDI capture (SteelClock's code): protected video shows black; at 30 captures per second on a
   4K display it is noticeably busier than at 10 – 15.
-- **Classic settings window:** has Hacker Code (profile list) but not the Widgets page or the visualizer switch (they are
-  in the modern window and the tray).
 - **Waiting for the base station:** *Start with Windows* now reacts at once, but other switches that need the device
   (brightness, screen shift, GIF start / stop …) are still queued until the base station is found, as in v0.6.2.
 - **Sample GIF:** supplied by the maintainer; its origin and licence are not documented in the repository.
@@ -230,8 +211,9 @@ quality only.
 - **GPU load without NVIDIA** comes from Windows' "GPU Engine" counters: the 3D engines' use summed over all programs
   (like Task Manager's "3D" graph), capped at 100 %. It can differ from the vendor tool's figure, and with several GPUs
   (e.g. integrated + dedicated) it adds them up. GPU temperature needs NVIDIA's or AMD's driver, or a sensor app. With
-  NVML, the first GPU it lists is used; with ADL, the first Radeon graphics card, else the integrated Radeon GPU. Intel
-  GPUs get no temperature without a sensor app.
+  NVML, the first GPU it lists is used; with ADL (AMD's driver library, v1.1.0, pull request #1 by fraustiz, tested by
+  him on a Radeon RX 9070 XT, not here), the first Radeon graphics card, else the integrated Radeon GPU. Intel GPUs get
+  no temperature without a sensor app.
 - **LibreHardwareMonitor:** GxOled asks its web server on `127.0.0.1:8085` (fixed port). A server on another port is
   not found; while it does not answer, GxOled asks again only every 10 seconds.
 - **Calculator keypad capture:** while it runs, the numeric keypad is the calculator's in every app (that is the point,
@@ -253,8 +235,6 @@ quality only.
 - **Profiles from SteelClock:** widgets that need the internet or read other programs (weather, Telegram, Spotify,
   hwmon, clipboard …) are removed on import and named. **Lottie** JSON files are not SteelClock profiles; convert one to
   a GIF for GIF Studio. A new effect still needs new code in the helper.
-- **Classic settings window:** has the clock styles and every animation (in its profile list), but not the media
-  styles or the widgets (modern window and tray only).
 - **Volume widget (v0.9.0):** shows the default output device of the *console* role (what the Windows volume flyout
   shows); a program routed to another device is not measured. The meter is Windows' peak meter of that device: with
   exclusive-mode audio (some games, ASIO) it can stay low. A change of the default device is followed within a second.
@@ -264,10 +244,12 @@ quality only.
   some shift phases. *Low* (1 px) or *Off* avoids it.
 - **Battery indicator:** the byte layout (headset steps, spare steps, headset state 0x01 off / 0x02 cable / 0x08 on)
   comes from community reverse engineering (HeadsetControl, arctis-control) and was checked on one Arctis Nova Pro
-  Wireless; the wired base stations have no spare battery, and the Nova Elite was not tested. The setting is in the
-  modern window and the tray menu, not in the classic window. It covers what the two top corners hold on the screen
-  underneath (the start or end of a long title, the top of a clock design), and it does not take part in the OLED
-  shift: in *Always* its pixels stay lit in place, as on the stock screen.
+  Wireless; the wired base stations have no spare battery, and the Nova Elite was not tested. The setting is on the
+  Display page and in the tray menu. It covers what the two top corners hold on the screen underneath (the start or end
+  of a long title, the top of a clock design), and it does not take part in the OLED shift: in *Always* its pixels stay
+  lit in place, as on the stock screen. In *On change* the first reports after GxOled starts or the base station comes
+  back are not a change (v1.1.0), so a battery that changed meanwhile is not announced; choosing the mode or one of its
+  times shows it once. While it shows the headset (top left), the connection status icon waits.
 
 ## Release page
 
@@ -299,10 +281,14 @@ the ten new animations, the Segment clock style, the Volume widget with real aud
 temperature sources, the OLED and mirror during a window drag, the red trash button in GIF Studio; everything changed in v1.0.0
 on a real desktop: the new clock order in the gallery, tray and classic window, the trash can next to Play / Pause, the
 new defaults (Centered Studio, 30 fps), the media setting surviving a sign-in, and the main loop's slower idle pace while
-an animation or widget runs; file dialogs, DPI changes between monitors, DWM caption colours and the
-native text control on a real desktop; the Nova Elite (`2244`, unofficial) and the Windows information-collection writes; the OSD hand-off
+an animation or widget runs; everything in v1.1.0 as merged here: the seven themes on a real desktop (DWM caption colours
+included), the battery indicator with its times, the connection icon after a start or a reconnect, the audio source
+(*Automatic* with SteelSeries Sonar or Voicemeeter, *Manual* with the list of outputs), the end of a session, the HID
+queries and the AMD temperature — the contributor verified each of his five pull requests on his own PC (Windows 11, an
+Arctis Nova Pro Wireless, a Radeon RX 9070 XT, as his commits say), not the merged release; file dialogs, DPI changes between
+monitors, DWM caption colours and the native text control on a real desktop; the Nova Elite (`2244`, unofficial) and the Windows information-collection writes; the OSD hand-off
 timing. GGIF-Studio's own repository could not be fetched during the audit, so "faithful to GGIF-Studio" rests on the documented option set
 and algorithm, not on a line-by-line comparison.
 
-If something here bites you, please open an issue on GitHub and say which window (classic / modern), which base station and whether it
+If something here bites you, please open an issue on GitHub and say which page or menu, which base station and whether it
 was a fresh start.

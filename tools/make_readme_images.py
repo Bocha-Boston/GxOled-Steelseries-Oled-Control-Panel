@@ -11,7 +11,8 @@ Needs Rust (cargo), Go and Pillow. Writes:
 
 - ``docs/images/gxoled-advanced-main.gif``  a tour of the settings window (top of the README)
 - ``docs/images/gallery/01.png`` … ``09.png``  the settings window pages
-- ``docs/images/oled/*.png|gif``  every clock, animation, widget and media screen, and the GIF Studio sample
+- ``docs/images/oled/*.png|gif``  every clock, animation, widget and media screen, the GIF Studio sample and the
+  battery indicator
 - ``docs/images/oled-slideshow.gif``  all of them, one after the other, with their names
 """
 
@@ -91,7 +92,7 @@ PAGES = [  # gallery slot, ui frame set, caption
     ("06", "widgets", "Widgets"),
     ("07", "display", "Display"),
     ("08", "about", "About"),
-    ("09", "clock-light-tr", "Light theme, Türkçe"),
+    ("09", "media-arctic-tr", "Arctic theme, Türkçe"),
 ]
 
 LIT = (240, 240, 236)
@@ -264,9 +265,10 @@ def main() -> int:
             save_png(OLED_DIR / f"{slug}.png", tile(oled[slug][0][0]))
         calc, _ = oled["calculator"]
         save_png(OLED_DIR / "calculator.png", tile(calc[-1]))
-        for slug, delay_scale in (("volume", 1), ("gif-studio-sample", 1)):
+        for slug, delay_scale in (("volume", 1), ("gif-studio-sample", 1), ("battery-animation", 1)):
             frames, delay = oled[slug]
             save_gif(OLED_DIR / f"{slug}.gif", [to_palette(tile(f)) for f in frames], delay * delay_scale)
+        save_png(OLED_DIR / "battery-clock.png", tile(oled["battery-clock"][0][0]))
         for name, _, _, _, every in ANIMATIONS:
             save_gif(OLED_DIR / f"anim-{name}.gif", [to_palette(tile(f)) for f in anims[name]], REFRESH_MS[name] * every)
 
@@ -286,6 +288,10 @@ def main() -> int:
         slides.append(("Widget · Volume", frames[:50], [delay] * 50))
         frames, delay = oled["gif-studio-sample"]
         slides.append(("GIF Studio · Sample GIF", frames, [delay] * len(frames)))
+        frames, _ = oled["battery-clock"]
+        slides.append(("Battery indicator · over a clock", frames[:2], [900, 900]))
+        frames, delay = oled["battery-animation"]
+        slides.append(("Battery indicator · over an animation", frames, [delay] * len(frames)))
         for name, title, _, _, every in ANIMATIONS:
             frames = anims[name][: max(1, 1800 // (REFRESH_MS[name] * every))]
             slides.append((f"Animation · {title}", frames, [REFRESH_MS[name] * every] * len(frames)))
@@ -310,7 +316,7 @@ def main() -> int:
             ("display", 1, 2200),
             ("general", 1, 2200),
             ("about", 1, 2200),
-            ("clock-light-tr", 1, 2600),
+            ("media-arctic-tr", 1, 2600),
         ):
             page_starts.append(len(tour))
             for f in ui_frames(ui_dir, name, count):

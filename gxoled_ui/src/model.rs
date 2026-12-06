@@ -1,6 +1,6 @@
 //! Data the UI shows (pushed in by the application) and the events it hands back.
 
-use crate::ids;
+use crate::{ids, theme::ThemeId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Lang {
@@ -132,7 +132,8 @@ impl StudioModel {
 pub struct UiModel {
     pub surface: Surface,
     pub lang: Lang,
-    pub dark: bool,
+    /// The window's colour theme (v1.1.0; before, `dark: bool`).
+    pub theme: ThemeId,
     pub page: Page,
     /// Action ids that are currently "on" (selected radios, enabled toggles).
     pub checked: Vec<u32>,
@@ -155,6 +156,9 @@ pub struct UiModel {
     /// 128 × 64 previews drawn by the application (clock, media and monitor galleries), by action id.
     pub thumbs: Vec<(u32, Vec<bool>)>,
     pub studio: StudioModel,
+    /// The outputs the audio visualizer can listen to (Media page, v1.1.0): label and hint of each row, in the order
+    /// of `ids::AUDIO_OUTPUT_BASE` (at most `ids::AUDIO_OUTPUT_MAX`).
+    pub audio_outputs: Vec<(String, Option<String>)>,
     /// Profile name shown under the editor heading (editor surface only).
     pub editor_title: String,
     /// Result of the last Save / Validate action; empty hides the status line.
@@ -170,7 +174,7 @@ impl Default for UiModel {
         Self {
             surface: Surface::Settings,
             lang: Lang::En,
-            dark: true,
+            theme: ThemeId::Dark,
             page: Page::General,
             checked: Vec::new(),
             brightness: None,
@@ -185,6 +189,7 @@ impl Default for UiModel {
             qr: None,
             thumbs: Vec::new(),
             studio: StudioModel::default(),
+            audio_outputs: Vec::new(),
             editor_title: String::new(),
             editor_status: String::new(),
             editor_status_ok: true,

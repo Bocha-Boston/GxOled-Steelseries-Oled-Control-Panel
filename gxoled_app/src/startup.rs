@@ -15,6 +15,7 @@
 //! * the setting is handled immediately, base station or not.
 
 /// `true` when Task Manager's StartupApproved data (first byte even) lets the entry start.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn approved_allows_start(data: Option<&[u8]>) -> bool {
     match data {
         None => true,

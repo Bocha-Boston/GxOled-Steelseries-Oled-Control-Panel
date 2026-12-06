@@ -172,7 +172,7 @@ impl Ui {
         let (w, h, scale) = self.du();
         let mut c = Ctx {
             sc: Scene::new(),
-            p: theme::palette(self.model.dark),
+            p: self.model.theme.palette(),
             m: &self.model,
             eng: &self.engine,
             ix: Interaction { hover: self.hover, pressed: self.pressed, focus: self.focus, focus_visible: self.focus_visible },
@@ -206,7 +206,7 @@ impl Ui {
             pass += 1;
             let mut c = Ctx {
                 sc: Scene::new(),
-                p: theme::palette(self.model.dark),
+                p: self.model.theme.palette(),
                 m: &self.model,
                 eng: &self.engine,
                 ix: Interaction { hover: self.hover, pressed: self.pressed, focus: self.focus, focus_visible: self.focus_visible },

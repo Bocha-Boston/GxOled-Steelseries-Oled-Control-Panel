@@ -75,12 +75,23 @@ pub fn decode_frame(frame: &[u8; 1024]) -> Bitmap {
 impl Runner {
     /// Run a built-in name with a profile GxOled built (`--profile-stdin`).
     pub fn start_with_profile(animation: &str, profile_json: &str) -> Result<Self> {
-        Self::launch(animation, ProfileArg::Json(profile_json))
+        Self::launch(animation, ProfileArg::Json(profile_json), &[])
     }
 
     /// Run a built-in (`animation`, with the user's edited copy of its profile if there is one) or a profile file
     /// of the user's (`filename` in `profiles/custom`, run as "custom": any first widget the helper allows).
     pub fn start(animation: &str, filename: Option<&str>) -> Result<Self> {
+        Self::start_with_args(animation, filename, &[])
+    }
+
+    /// The audio visualizer, listening to `output` (`auto`, `default` or an endpoint ID; see the helper's
+    /// `--audio-output`).
+    pub fn start_visualizer(output: &str) -> Result<Self> {
+        // One argument (`--flag=value`), so an ID can never be read as a flag of its own.
+        Self::start_with_args("visualizer", None, &[format!("--audio-output={output}")])
+    }
+
+    fn start_with_args(animation: &str, filename: Option<&str>, extra: &[String]) -> Result<Self> {
         let profiles = directories::BaseDirs::new().map(|base| base.config_dir().join("GxOled").join("profiles"));
         // Never let filenames supplied by a profile file escape its dedicated folder.
         let custom = filename
@@ -93,19 +104,20 @@ impl Runner {
             .and_then(|name| profiles.as_ref().map(|p| p.join("custom").join(name)))
             .filter(|path| path.is_file());
         match custom {
-            Some(path) => Self::launch("custom", ProfileArg::File(Some(path))),
+            Some(path) => Self::launch("custom", ProfileArg::File(Some(path)), extra),
             // A custom profile that is gone falls back to the built-in it was made from.
             None if animation == "custom" => anyhow::bail!("the profile file is missing"),
             None => {
                 let edited = profiles.map(|p| p.join(format!("{animation}.json"))).filter(|path| path.is_file());
-                Self::launch(animation, ProfileArg::File(edited))
+                Self::launch(animation, ProfileArg::File(edited), extra)
             }
         }
     }
 
-    fn launch(animation: &str, profile: ProfileArg) -> Result<Self> {
+    fn launch(animation: &str, profile: ProfileArg, extra: &[String]) -> Result<Self> {
         let mut command = Command::new(executable()?);
         command.args(["--animation", animation]);
+        command.args(extra);
         let stdin = match &profile {
             ProfileArg::File(Some(path)) => {
                 command.arg("--profile-file").arg(path);
@@ -284,5 +296,11 @@ mod tests {
         let (ok, out, err) = run_helper(&["--animation", "visualizer", "--frames", "3"], None);
         assert!(ok, "{err}");
         assert_eq!(out.len(), 3 * 1024);
+        // Every kind of output choice (v1.1.0); an ID that is not connected falls back to the default output.
+        for output in ["--audio-output=auto", "--audio-output=default", "--audio-output={0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}"] {
+            let (ok, out, err) = run_helper(&["--animation", "visualizer", output, "--frames", "2"], None);
+            assert!(ok, "{output}: {err}");
+            assert_eq!(out.len(), 2 * 1024, "{output}");
+        }
     }
 }

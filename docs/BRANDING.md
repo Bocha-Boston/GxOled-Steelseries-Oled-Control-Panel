@@ -26,7 +26,7 @@ black icons.
 | --- | --- | --- |
 | `assets/branding/gxoled-icon.svg` | Vector master, running state (1024 × 1024 grid) | Flatpak (`/app/share/icons/hicolor/scalable/apps/…`), any new size |
 | `assets/branding/gxoled-icon-disconnected.svg` | Vector master, no-base-station state | reference |
-| `gxoled_app/assets/gxoled.ico` | Windows icon, nine sizes (16 · 20 · 24 · 32 · 40 · 48 · 64 · 128 · 256 px, PNG-compressed) | file icon of `gxoled.exe` (`gxoled_app/build.rs`) and, as resource 1, the icon of the classic settings window and the classic profile editor |
+| `gxoled_app/assets/gxoled.ico` | Windows icon, nine sizes (16 · 20 · 24 · 32 · 40 · 48 · 64 · 128 · 256 px, PNG-compressed) | file icon of `gxoled.exe` (`gxoled_app/build.rs`) and, as resource 1, the icon of the settings window and the profile editor (`modern_window.rs`) |
 | `gxoled_app/assets/gxoled.png` | 128 px icon | Flatpak 128 × 128 icon |
 | `gxoled_app/assets/tray.png` | 32 px, running | tray icon (`include_bytes!` in `main.rs`) |
 | `gxoled_app/assets/tray_error.png` | 32 px, no base station | tray icon while no DAC is connected |
