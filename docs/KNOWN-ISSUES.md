@@ -71,8 +71,10 @@ quality only.
   main loop waits. Since v0.9.0 the render thread draws the frames of animations and widgets itself, so the OLED keeps
   moving, and the modern window's OLED mirror is refreshed from a timer while it is dragged or sized; what still waits
   until the loop runs again: a change of the clock's burn-in position, the media screen's track change, hot-plug
-  handling, the classic window's mirror, and the watchdog that restarts a stopped source. There is no `WM_QUERYENDSESSION` / `WM_ENDSESSION` handling, so log-off or
-  shut-down skips the *when GxOled closes* action and the last frame may stay on the OLED (low confidence).
+  handling, the classic window's mirror, and the watchdog that restarts a stopped source. Shut-down, restart and log-off
+  (`WM_ENDSESSION`) quit GxOled with its *when GxOled closes* action (`session.rs`); the end of the session waits at
+  most 4 seconds for it, so if a window loop holds the main loop that long, the last frame can still stay on the OLED.
+  `taskkill` without `/F` only closes (hides) a visible settings window; GxOled keeps running.
 
 ## Classic settings window (Windows)
 
