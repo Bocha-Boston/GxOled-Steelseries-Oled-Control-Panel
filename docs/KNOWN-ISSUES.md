@@ -195,7 +195,9 @@ quality only.
 
 - **The visualizer follows the media session, not the sound.** It shows while Windows reports a media session as
   *playing* (as *Show media metadata* does). Sound without such a session (games, calls, some players) shows no
-  visualizer; a paused player that keeps the session "playing" keeps it on. The capture is the default output device.
+  visualizer; a paused player that keeps the session "playing" keeps it on. The capture starts on the default output
+  device and moves to the loudest output that plays when the default one stays silent for 1.5 seconds; while two
+  outputs play at once (e.g. Sonar's *Media* and the headset it mixes into), either can be the one shown.
 - **Webcam Mirror:** cameras are chosen by number (1 – 3 in Windows' order), without their names; the rate is fixed at
   15 pictures per second; the conversion to RGB32 is done by Media Foundation in software, which costs some CPU on large
   camera modes (GxOled does not pick a smaller mode). A camera that is already used exclusively by another program, or
