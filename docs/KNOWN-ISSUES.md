@@ -225,8 +225,9 @@ quality only.
 - **CPUID HWMonitor is not supported**: it has no interface other programs can read (no shared memory, no web server).
 - **GPU load without NVIDIA** comes from Windows' "GPU Engine" counters: the 3D engines' use summed over all programs
   (like Task Manager's "3D" graph), capped at 100 %. It can differ from the vendor tool's figure, and with several GPUs
-  (e.g. integrated + dedicated) it adds them up. GPU temperature needs NVIDIA's driver or a sensor app. With NVML, the
-  first GPU it lists is used.
+  (e.g. integrated + dedicated) it adds them up. GPU temperature needs NVIDIA's or AMD's driver, or a sensor app. With
+  NVML, the first GPU it lists is used; with ADL, the first Radeon graphics card, else the integrated Radeon GPU. Intel
+  GPUs get no temperature without a sensor app.
 - **LibreHardwareMonitor:** GxOled asks its web server on `127.0.0.1:8085` (fixed port). A server on another port is
   not found; while it does not answer, GxOled asks again only every 10 seconds.
 - **Calculator keypad capture:** while it runs, the numeric keypad is the calculator's in every app (that is the point,
@@ -243,8 +244,8 @@ quality only.
   AM / PM 4 rows higher than the original (inside the block that is placed on the screen); Clean Digital shows AM / PM
   although the original does so only without seconds (GxOled always shows them).
 - **NVML on laptops with switchable graphics** (an assumption, not measured): asking the NVIDIA driver for the GPU
-  temperature once a second may keep a sleeping NVIDIA GPU awake and cost battery. Stop the System Monitor on
-  battery if that matters.
+  temperature once a second may keep a sleeping NVIDIA GPU awake and cost battery. The same may hold for ADL and a
+  Radeon graphics card in a laptop. Stop the System Monitor on battery if that matters.
 - **Profiles from SteelClock:** widgets that need the internet or read other programs (weather, Telegram, Spotify,
   hwmon, clipboard …) are removed on import and named. **Lottie** JSON files are not SteelClock profiles; convert one to
   a GIF for GIF Studio. A new effect still needs new code in the helper.

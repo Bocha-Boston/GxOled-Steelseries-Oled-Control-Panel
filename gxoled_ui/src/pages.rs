@@ -1134,8 +1134,8 @@ fn widgets(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     // ── System Monitor (v0.8.0) ──
     let running = c.checked(ids::WIDGET_MONITOR_ON);
     let desc = c.t(
-        "CPU, GPU and memory load and temperatures, and the frame rate of the running game. GxOled measures the load (and an NVIDIA GPU's temperature) itself. Windows gives other programs no CPU temperature: it comes from a sensor app you run — MSI Afterburner, Core Temp, HWiNFO, AIDA64 or LibreHardwareMonitor; FPS from RivaTuner (RTSS). A value nobody provides shows as --.",
-        "CPU, GPU ve bellek yükü ile sıcaklıklar ve çalışan oyunun kare hızı. Yükü (ve NVIDIA ekran kartının sıcaklığını) GxOled kendisi ölçer. Windows işlemci sıcaklığını diğer programlara vermez: çalıştırdığınız bir sensör uygulamasından gelir — MSI Afterburner, Core Temp, HWiNFO, AIDA64 veya LibreHardwareMonitor; FPS ise RivaTuner'dan (RTSS). Hiçbir uygulamanın vermediği bir değer -- olarak görünür.",
+        "CPU, GPU and memory load and temperatures, and the frame rate of the running game. GxOled measures the load (and the temperature of an NVIDIA or AMD graphics card) itself. Windows gives other programs no CPU temperature: it comes from a sensor app you run — MSI Afterburner, Core Temp, HWiNFO, AIDA64 or LibreHardwareMonitor; FPS from RivaTuner (RTSS). A value nobody provides shows as --.",
+        "CPU, GPU ve bellek yükü ile sıcaklıklar ve çalışan oyunun kare hızı. Yükü (ve NVIDIA ya da AMD ekran kartının sıcaklığını) GxOled kendisi ölçer. Windows işlemci sıcaklığını diğer programlara vermez: çalıştırdığınız bir sensör uygulamasından gelir — MSI Afterburner, Core Temp, HWiNFO, AIDA64 veya LibreHardwareMonitor; FPS ise RivaTuner'dan (RTSS). Hiçbir uygulamanın vermediği bir değer -- olarak görünür.",
     );
     let desc_h = c.paragraph_height(text_w, desc, 14.0);
     let mstyles = [
