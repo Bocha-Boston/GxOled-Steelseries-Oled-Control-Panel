@@ -260,6 +260,12 @@ quality only.
   (System Monitor, Calculator, Volume) keep 4 px clear of the edges since v0.9.0; SteelClock animations, imported
   profiles, the Screen / Webcam Mirror and the clock designs that use the whole width can lose up to 4 px at an edge in
   some shift phases. *Low* (1 px) or *Off* avoids it.
+- **Battery indicator:** the byte layout (headset steps, spare steps, headset state 0x01 off / 0x02 cable / 0x08 on)
+  comes from community reverse engineering (HeadsetControl, arctis-control) and was checked on one Arctis Nova Pro
+  Wireless; the wired base stations have no spare battery, and the Nova Elite was not tested. The setting is in the
+  modern window and the tray menu, not in the classic window. It covers what the two top corners hold on the screen
+  underneath (the start or end of a long title, the top of a clock design), and it does not take part in the OLED
+  shift: in *Always* its pixels stay lit in place, as on the stock screen.
 
 ## Release page
 

@@ -138,6 +138,23 @@ It runs while the Windows media session reports *playing* (the trigger *Show med
 on, a new track shows title and artist (in the chosen media style) for 5 seconds, then the visualizer. Sound that does
 not come from a media session (a game, a video call) shows no visualizer, because nothing reports "playing".
 
+## Battery indicator
+
+The headset's battery and the spare battery in the base station's charging slot, over every screen (clock, media,
+visualizer, widgets, animations), drawn as and where the base station's own screen draws them: the headset in the
+top-left corner, the spare battery in the top-right one. The icons and their places were read pixel by pixel from macro
+photos of the stock screen of an Arctis Nova Pro Wireless (`gxoled_draw/src/battery.rs`).
+Each battery has four segments, one per two of the base station's eight gauge steps; an odd step is a checkered
+segment. A headset that charges over its cable shows a bolt in its battery. As on the stock screen, a headset that is
+off or an empty charging slot shows nothing. One black pixel around each part keeps it readable over any screen. The
+parts touch the screen's edges, so the OLED shift does not move them (it would cut them off); they are hidden while
+the screen is idle.
+
+*Display → Battery indicator* (modern window) or the tray menu: **Off** (default), **On change** (5 seconds after a
+gauge step, a battery put in or taken out, the headset switched on, off or plugged in), **When the headset is low**
+(2 of 8 steps or fewer, on its battery), **Always** (lit pixels that never move: burn-in risk). The values come from
+the base station's state reply and battery events (`gxoled_lib`: headset steps, spare steps, headset state).
+
 ## Animations (v0.9.0)
 
 The Animations list and the tray hold 19 built-in animations — things to look at, no data — each with its own JSON

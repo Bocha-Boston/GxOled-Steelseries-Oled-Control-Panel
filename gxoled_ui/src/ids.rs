@@ -71,6 +71,11 @@ pub const NOTIFY_NOTIFY: u32 = 652;
 pub const NOTIFY_ALWAYS: u32 = 653;
 pub const NOTIFY_CONNECTED: u32 = 654;
 pub const NOTIFY_DISCONNECTED: u32 = 655;
+/// Battery indicator over every screen: off, on change, when the headset is low, always.
+pub const BATTERY_OFF: u32 = 656;
+pub const BATTERY_CHANGE: u32 = 657;
+pub const BATTERY_LOW: u32 = 658;
+pub const BATTERY_ALWAYS: u32 = 659;
 pub const QUIT_SCREENSAVER: u32 = 660;
 pub const QUIT_STOCK_UI: u32 = 661;
 /// 670..=676, one per entry of the volume-screen-time choices.

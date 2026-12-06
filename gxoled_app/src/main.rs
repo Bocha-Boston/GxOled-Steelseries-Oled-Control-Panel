@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod battery;
 mod os;
 #[cfg(target_os = "windows")]
 mod settings_window;
@@ -450,6 +451,8 @@ struct Config {
     idle_timeout: bool,
     oled_shift: ConfigShiftMode,
     status_notify: StatusNotifyMode,
+    // The battery indicator over every screen (`battery.rs`).
+    battery_overlay: battery::BatteryOverlayMode,
     quit_mode: ConfigQuitMode,
     // `clock_shift` is kept for compatibility with existing config files.
     // When true without `clock_shift_no_overlap`, it selects the wider movement mode.
@@ -498,6 +501,7 @@ impl Default for Config {
             idle_timeout: true,
             oled_shift: ConfigShiftMode::default(),
             status_notify: StatusNotifyMode::default(),
+            battery_overlay: battery::BatteryOverlayMode::default(),
             quit_mode: ConfigQuitMode::default(),
             clock_shift: false,
             clock_shift_no_overlap: false,
@@ -1551,6 +1555,7 @@ enum MenuEvent {
     StudioExportTo(PathBuf),
     SetShiftMode(ConfigShiftMode),
     SetStatusNotifyMode(StatusNotifyMode),
+    SetBatteryOverlay(battery::BatteryOverlayMode),
     SetQuitMode(ConfigQuitMode),
     SetClockBurnInMode(ClockBurnInMode),
     #[cfg(target_os = "windows")]
@@ -1885,6 +1890,20 @@ fn main() {
         MenuEvent::SetStatusNotifyMode,
     );
 
+    let tm_battery_overlay = RadioMenu::new(
+        menu,
+        c"Battery indicator",
+        &[
+            (c"Off", battery::BatteryOverlayMode::Off),
+            (c"On change", battery::BatteryOverlayMode::OnChange),
+            (c"When the headset is low", battery::BatteryOverlayMode::WhenLow),
+            (c"Always (burn-in risk)", battery::BatteryOverlayMode::Always),
+        ],
+        config.battery_overlay,
+        &menu_tx,
+        MenuEvent::SetBatteryOverlay,
+    );
+
     let tm_idle_check = menu_check(menu, c"Screensaver when idle", config.idle_timeout);
     if os.supports_idle() {
         bind_menu_event(tm_idle_check, &menu_tx, MenuEvent::ToggleCheck);
@@ -2111,6 +2130,13 @@ fn main() {
             StatusNotifyMode::WhenConnected=>set(*e,"When connected (burn-in risk)","Bağlıyken (yanık izi riski)"),
             StatusNotifyMode::WhenDisconnected=>set(*e,"When disconnected (burn-in risk)","Bağlı değilken (yanık izi riski)"),
         }}
+        set(tm_battery_overlay.title,"Battery indicator","Pil göstergesi");
+        for (e,value) in &tm_battery_overlay.entries {match value {
+            battery::BatteryOverlayMode::Off=>set(*e,"Off","Kapalı"),
+            battery::BatteryOverlayMode::OnChange=>set(*e,"On change","Değişince"),
+            battery::BatteryOverlayMode::WhenLow=>set(*e,"When the headset is low","Kulaklık pili azalınca"),
+            battery::BatteryOverlayMode::Always=>set(*e,"Always (burn-in risk)","Her zaman (yanık izi riski)"),
+        }}
         set(tm_idle_check,"Screensaver when idle","Boştayken ekran koruyucu");
         set(tm_shift_radio.title,"OLED screen shift","OLED ekran kaydırma");
         for (e,value) in &tm_shift_radio.entries {match value {
@@ -2222,6 +2248,9 @@ fn main() {
     let mut notif_layer: Option<LayerId> = None;
     let mut notif_expiry = Local::now();
     let mut is_connected = false;
+    // The batteries the base station reports, and what the indicator shows now (`None`: hidden).
+    let mut battery_watch = battery::BatteryWatch::default();
+    let mut battery_shown: Option<gxoled_draw::battery::Batteries> = None;
     #[cfg(target_os = "windows")]
     let mut oled_available = true;
     let mut animation_layer: Option<LayerId> = None;
@@ -2585,6 +2614,12 @@ fn main() {
                     dev.remove_layers(&media_layers);
                     media_layers.clear();
                     last_media = None;
+                }
+                MenuEvent::SetBatteryOverlay(mode) => {
+                    config_updated = true;
+                    config.battery_overlay = mode;
+                    tm_battery_overlay.update_checked(mode);
+                    force_redraw = true;
                 }
                 MenuEvent::SetStatusNotifyMode(mode) => {
                     config_updated = true;
@@ -3348,7 +3383,17 @@ fn main() {
                         save_config(&config);
                     }
                 }
-                DrawEvent::DeviceEvent(gxoled_lib::DeviceEvent::HeadsetConnection { wireless, .. }) => {
+                DrawEvent::DeviceEvent(gxoled_lib::DeviceEvent::Battery { headset, spare }) => {
+                    battery_watch.battery(headset, spare, Instant::now());
+                    force_redraw = true;
+                }
+                DrawEvent::DeviceEvent(gxoled_lib::DeviceEvent::HeadsetConnection {
+                    wireless,
+                    cable_charging,
+                    ..
+                }) => {
+                    battery_watch.connection(wireless, cable_charging, Instant::now());
+                    force_redraw = true;
                     if wireless != is_connected {
                         is_connected = wireless;
                         notif_expiry = Local::now() + NOTIF_DUR;
@@ -3397,6 +3442,17 @@ fn main() {
 
             // Check if idle
             let idle_now = config.idle_timeout && os.is_idle();
+            // The battery indicator, over every screen; not while the screen is idle (blank).
+            let battery_wanted = if idle_now {
+                None
+            } else {
+                battery_watch.shown(config.battery_overlay, Instant::now())
+            };
+            if battery_wanted != battery_shown {
+                battery_shown = battery_wanted;
+                let parts = battery_shown.map_or_else(Vec::new, |b| gxoled_draw::battery::render(&b, SCREEN_DIMS.0));
+                dev.set_overlay(parts.into_iter().map(|(b, x, y)| (Arc::new(b), x, y)).collect());
+            }
             if !idle_now && gif_resume_after_idle {
                 // The user is back: a GIF that was playing when the screen went blank plays again (a Go animation
                 // already does, and so does the clock). Done through the normal Start so it behaves the same.

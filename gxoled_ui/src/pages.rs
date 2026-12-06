@@ -890,6 +890,27 @@ fn display(c: &mut Ctx, l: &Layout, y: f32) -> f32 {
     plan.draw(c, l.lx + 24.0, by, &notify);
     let y = card.bottom() + GAP;
 
+    // Battery indicator over every screen: chip grid, full width.
+    let battery: Vec<(u32, String, Option<String>)> = vec![
+        (ids::BATTERY_OFF, c.t("Off", "Kapalı").to_owned(), None),
+        (ids::BATTERY_CHANGE, c.t("On change", "Değişince").to_owned(), None),
+        (
+            ids::BATTERY_LOW,
+            c.t("When the headset is low", "Kulaklık pili azalınca").to_owned(),
+            None,
+        ),
+        (
+            ids::BATTERY_ALWAYS,
+            c.t("Always", "Her zaman").to_owned(),
+            Some(c.t("burn-in risk", "yanık izi riski").to_owned()),
+        ),
+    ];
+    let plan = GridPlan::new(c, text_w, &battery, 2);
+    let card = Rect::new(l.lx, y, l.lw, 79.0 + plan.height() + 24.0);
+    let by = c.card(card, "zap", Tone::Green, c.t("Battery indicator", "Pil göstergesi"));
+    plan.draw(c, l.lx + 24.0, by, &battery);
+    let y = card.bottom() + GAP;
+
     // Brightness
     let bright = Rect::new(l.lx, y, l.lw, 79.0 + 34.0 + 24.0);
     let by = c.card(bright, "sun-medium", Tone::Orange, c.t("Screen brightness", "Ekran parlaklığı"));
